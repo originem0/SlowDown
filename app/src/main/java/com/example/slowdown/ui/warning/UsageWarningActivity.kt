@@ -1,8 +1,9 @@
 package com.sharonZ.slowdown.ui.warning
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
-import android.util.Log
+import com.sharonZ.slowdown.util.AppLog
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,8 +29,11 @@ import com.sharonZ.slowdown.R
 import com.sharonZ.slowdown.SlowDownApp
 import com.sharonZ.slowdown.service.UsageWarningType
 import com.sharonZ.slowdown.ui.theme.*
+import com.sharonZ.slowdown.data.local.entity.InterventionRecord
 import com.sharonZ.slowdown.util.LocaleHelper
 import com.sharonZ.slowdown.util.PackageUtils
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 
@@ -49,6 +53,62 @@ class UsageWarningActivity : ComponentActivity() {
         const val EXTRA_REDIRECT_PACKAGE = "redirect_package"
     }
 
+    /** 警告参数。singleTop 实例被复用时通过 onNewIntent 整体替换（Bug #7） */
+    private data class WarningArgs(
+        val warningType: UsageWarningType,
+        val packageName: String,
+        val appName: String,
+        val usedMinutes: Int,
+        val limitMinutes: Int,
+        val redirectPackage: String?
+    )
+
+    private var warningArgs by mutableStateOf<WarningArgs?>(null)
+    private var shownAtMs: Long = 0
+
+    private fun parseArgs(intent: Intent): WarningArgs? {
+        val warningTypeStr = intent.getStringExtra(EXTRA_WARNING_TYPE) ?: return null
+        val warningType = try {
+            UsageWarningType.valueOf(warningTypeStr)
+        } catch (e: IllegalArgumentException) {
+            AppLog.e(TAG, "[UsageWarning] Invalid warningType: $warningTypeStr")
+            return null
+        }
+        val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME) ?: return null
+        return WarningArgs(
+            warningType = warningType,
+            packageName = packageName,
+            appName = intent.getStringExtra(EXTRA_APP_NAME) ?: packageName,
+            usedMinutes = intent.getIntExtra(EXTRA_USED_MINUTES, 0),
+            limitMinutes = intent.getIntExtra(EXTRA_LIMIT_MINUTES, 0),
+            redirectPackage = intent.getStringExtra(EXTRA_REDIRECT_PACKAGE)
+        )
+    }
+
+    /**
+     * 记录本次警告的用户选择（Bug #3：此前 strict 模式的干预完全没有进统计）。
+     * 挂在 applicationScope 上：回调里紧接着 finish()，不能用会被销毁取消的作用域。
+     */
+    private fun recordIntervention(userChoice: String) {
+        val app = application as? SlowDownApp ?: return
+        val args = warningArgs ?: return
+        val waitSeconds = ((System.currentTimeMillis() - shownAtMs) / 1000).toInt().coerceIn(0, 300)
+        app.applicationScope.launch {
+            if (!app.repository.serviceEnabled.first()) return@launch
+            app.repository.recordIntervention(
+                InterventionRecord(
+                    packageName = args.packageName,
+                    appName = args.appName,
+                    timestamp = System.currentTimeMillis(),
+                    interventionType = "usage_warning",
+                    userChoice = userChoice,
+                    countdownDuration = 0,
+                    actualWaitTime = waitSeconds
+                )
+            )
+        }
+    }
+
     override fun attachBaseContext(newBase: Context?) {
         if (newBase == null) {
             super.attachBaseContext(newBase)
@@ -66,82 +126,80 @@ class UsageWarningActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        Log.d(TAG, "[UsageWarning] onCreate called")
+        AppLog.d(TAG, "[UsageWarning] onCreate called")
 
-        // 设置窗口属性 - 让 Activity 显示在锁屏上方并点亮屏幕
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-            WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
-        )
+        // 锁屏之上显示并点亮屏幕（FSI 回退场景）。
+        // 不再使用 FLAG_DISMISS_KEYGUARD（Bug #5）：警告界面没有任何理由解除用户的锁屏
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
 
-        // 获取 Intent 参数
-        val warningTypeStr = intent.getStringExtra(EXTRA_WARNING_TYPE) ?: run {
-            Log.e(TAG, "[UsageWarning] No warningType in intent, finishing")
+        val args = parseArgs(intent) ?: run {
+            AppLog.e(TAG, "[UsageWarning] Missing/invalid extras, finishing")
             finish()
             return
         }
-        val warningType = try {
-            UsageWarningType.valueOf(warningTypeStr)
-        } catch (e: IllegalArgumentException) {
-            Log.e(TAG, "[UsageWarning] Invalid warningType: $warningTypeStr, finishing")
-            finish()
-            return
-        }
+        warningArgs = args
+        shownAtMs = System.currentTimeMillis()
 
-        val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME) ?: run {
-            Log.e(TAG, "[UsageWarning] No packageName in intent, finishing")
-            finish()
-            return
-        }
-        val appName = intent.getStringExtra(EXTRA_APP_NAME) ?: packageName
-        val usedMinutes = intent.getIntExtra(EXTRA_USED_MINUTES, 0)
-        val limitMinutes = intent.getIntExtra(EXTRA_LIMIT_MINUTES, 0)
-        val redirectPackage = intent.getStringExtra(EXTRA_REDIRECT_PACKAGE)
-
-        Log.d(TAG, "[UsageWarning] warningType=$warningType, packageName=$packageName, " +
-                "appName=$appName, used=$usedMinutes, limit=$limitMinutes")
+        AppLog.d(TAG, "[UsageWarning] warningType=${args.warningType}, packageName=${args.packageName}, " +
+                "appName=${args.appName}, used=${args.usedMinutes}, limit=${args.limitMinutes}")
 
         setContent {
             SlowDownTheme {
-                UsageWarningScreen(
-                    warningType = warningType,
-                    appName = appName,
-                    usedMinutes = usedMinutes,
-                    limitMinutes = limitMinutes,
-                    redirectPackage = redirectPackage,
-                    onContinue = {
-                        Log.d(TAG, "[UsageWarning] User chose to continue using $packageName")
-                        // 启动目标应用，让用户继续使用
-                        PackageUtils.launchApp(this, packageName)
-                        finish()
-                    },
-                    onExit = {
-                        Log.d(TAG, "[UsageWarning] User chose to exit $packageName")
-                        PackageUtils.goHome(this)
-                        finish()
-                    },
-                    onRedirect = { redirectPkg ->
-                        Log.d(TAG, "[UsageWarning] User chose to redirect to $redirectPkg")
-                        PackageUtils.launchApp(this, redirectPkg)
-                        finish()
-                    },
-                    onGoHome = {
-                        Log.d(TAG, "[UsageWarning] User chose to go home")
-                        PackageUtils.goHome(this)
-                        finish()
-                    }
-                )
+                warningArgs?.let { current ->
+                    UsageWarningScreen(
+                        warningType = current.warningType,
+                        appName = current.appName,
+                        usedMinutes = current.usedMinutes,
+                        limitMinutes = current.limitMinutes,
+                        redirectPackage = current.redirectPackage,
+                        onContinue = {
+                            AppLog.d(TAG, "[UsageWarning] User chose to continue using ${current.packageName}")
+                            recordIntervention("continued")
+                            // 启动目标应用，让用户继续使用
+                            PackageUtils.launchApp(this, current.packageName)
+                            finish()
+                        },
+                        onExit = {
+                            AppLog.d(TAG, "[UsageWarning] User chose to exit ${current.packageName}")
+                            recordIntervention("cancelled")
+                            PackageUtils.goHome(this)
+                            finish()
+                        },
+                        onRedirect = { redirectPkg ->
+                            AppLog.d(TAG, "[UsageWarning] User chose to redirect to $redirectPkg")
+                            recordIntervention("redirected")
+                            PackageUtils.launchApp(this, redirectPkg)
+                            finish()
+                        },
+                        onGoHome = {
+                            AppLog.d(TAG, "[UsageWarning] User chose to go home")
+                            recordIntervention("cancelled")
+                            PackageUtils.goHome(this)
+                            finish()
+                        }
+                    )
+                }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        AppLog.d(TAG, "[UsageWarning] onNewIntent: refreshing args for reused instance")
+
+        val args = parseArgs(intent) ?: return
+        warningArgs = args
+        shownAtMs = System.currentTimeMillis()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         // 对于强制模式，返回键应该返回桌面，而不是返回目标应用
-        val warningTypeStr = intent.getStringExtra(EXTRA_WARNING_TYPE)
-        if (warningTypeStr == UsageWarningType.LIMIT_REACHED_STRICT.name) {
+        if (warningArgs?.warningType == UsageWarningType.LIMIT_REACHED_STRICT) {
+            recordIntervention("cancelled")
             PackageUtils.goHome(this)
         }
         super.onBackPressed()

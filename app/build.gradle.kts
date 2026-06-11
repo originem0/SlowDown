@@ -1,9 +1,24 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
+
+// 签名信息从 local.properties（已 gitignore）读取，绝不提交进版本库。
+// 需要的键：RELEASE_STORE_FILE / RELEASE_STORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD
+val keystoreProperties = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun signingProp(key: String): String? = keystoreProperties.getProperty(key)
+
+val hasReleaseSigning = listOf(
+    "RELEASE_STORE_FILE", "RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD"
+).all { !signingProp(it).isNullOrBlank() }
 
 android {
     namespace = "com.sharonZ.slowdown"
@@ -13,18 +28,25 @@ android {
         applicationId = "com.sharonZ.slowdown"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Room schema 历史导出（exportSchema=true），用于迁移审查与未来的迁移测试
+    ksp {
+        arg("room.schemaLocation", "$projectDir/schemas")
+    }
+
     signingConfigs {
-        create("release") {
-            storeFile = file("../slowdown-release.keystore")
-            storePassword = "slowdown123"
-            keyAlias = "slowdown"
-            keyPassword = "slowdown123"
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(signingProp("RELEASE_STORE_FILE")!!)
+                storePassword = signingProp("RELEASE_STORE_PASSWORD")
+                keyAlias = signingProp("RELEASE_KEY_ALIAS")
+                keyPassword = signingProp("RELEASE_KEY_PASSWORD")
+            }
         }
     }
 
@@ -35,7 +57,16 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                // 没有签名配置时构建未签名 APK，并明确提示，避免静默产出不可安装的包
+                logger.warn(
+                    "RELEASE SIGNING NOT CONFIGURED: add RELEASE_STORE_FILE / RELEASE_STORE_PASSWORD / " +
+                    "RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD to local.properties. " +
+                    "assembleRelease will produce an UNSIGNED apk."
+                )
+            }
         }
     }
     compileOptions {
@@ -47,6 +78,12 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true  // AppLog 依赖 BuildConfig.DEBUG 做 release 日志裁剪
+    }
+    testOptions {
+        // JVM 单测中 android.util.Log 等 stub 返回默认值而不是抛异常
+        // （生产代码路径里有日志调用，否则每个被测路径都得 mock 掉 AppLog）
+        unitTests.isReturnDefaultValues = true
     }
 }
 

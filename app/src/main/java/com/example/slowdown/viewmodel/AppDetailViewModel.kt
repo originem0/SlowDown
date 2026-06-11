@@ -8,6 +8,7 @@ import com.sharonZ.slowdown.data.local.entity.MonitoredApp
 import com.sharonZ.slowdown.data.local.entity.UsageRecord
 import com.sharonZ.slowdown.data.repository.SlowDownRepository
 import com.sharonZ.slowdown.util.AppInfo
+import com.sharonZ.slowdown.util.AppLog
 import com.sharonZ.slowdown.util.PackageUtils
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -140,23 +141,23 @@ class AppDetailViewModel(
      */
     fun updateRestrictionMode(isEnabled: Boolean, limitMode: String, dailyLimitMinutes: Int?) {
         viewModelScope.launch {
-            android.util.Log.d("AppDetailViewModel", "[updateRestrictionMode] Called with: isEnabled=$isEnabled, limitMode=$limitMode, dailyLimitMinutes=$dailyLimitMinutes")
+            AppLog.d("AppDetailViewModel", "[updateRestrictionMode] Called with: isEnabled=$isEnabled, limitMode=$limitMode, dailyLimitMinutes=$dailyLimitMinutes")
 
             val currentApp = _monitoredApp.value
             if (currentApp != null) {
                 // 更新现有应用
-                android.util.Log.d("AppDetailViewModel", "[updateRestrictionMode] Updating existing app: ${currentApp.packageName}")
+                AppLog.d("AppDetailViewModel", "[updateRestrictionMode] Updating existing app: ${currentApp.packageName}")
                 val updated = currentApp.copy(
                     isEnabled = isEnabled,
                     limitMode = limitMode,
                     dailyLimitMinutes = dailyLimitMinutes
                 )
                 repository.updateMonitoredApp(updated)
-                android.util.Log.d("AppDetailViewModel", "[updateRestrictionMode] Update completed: ${updated.packageName}, isEnabled=${updated.isEnabled}, limitMode=${updated.limitMode}, dailyLimitMinutes=${updated.dailyLimitMinutes}")
+                AppLog.d("AppDetailViewModel", "[updateRestrictionMode] Update completed: ${updated.packageName}, isEnabled=${updated.isEnabled}, limitMode=${updated.limitMode}, dailyLimitMinutes=${updated.dailyLimitMinutes}")
             } else {
                 // 创建新的监控应用条目
                 val appInfoValue = _appInfo.value ?: return@launch
-                android.util.Log.d("AppDetailViewModel", "[updateRestrictionMode] Creating new app: $packageName")
+                AppLog.d("AppDetailViewModel", "[updateRestrictionMode] Creating new app: $packageName")
                 val newApp = MonitoredApp(
                     packageName = packageName,
                     appName = appInfoValue.appName,
@@ -165,7 +166,7 @@ class AppDetailViewModel(
                     dailyLimitMinutes = dailyLimitMinutes
                 )
                 repository.addMonitoredApp(newApp)
-                android.util.Log.d("AppDetailViewModel", "[updateRestrictionMode] New app created: ${newApp.packageName}, isEnabled=${newApp.isEnabled}, limitMode=${newApp.limitMode}, dailyLimitMinutes=${newApp.dailyLimitMinutes}")
+                AppLog.d("AppDetailViewModel", "[updateRestrictionMode] New app created: ${newApp.packageName}, isEnabled=${newApp.isEnabled}, limitMode=${newApp.limitMode}, dailyLimitMinutes=${newApp.dailyLimitMinutes}")
             }
         }
     }

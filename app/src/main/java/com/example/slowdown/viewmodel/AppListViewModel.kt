@@ -1,7 +1,7 @@
 package com.sharonZ.slowdown.viewmodel
 
 import android.content.Context
-import android.util.Log
+import com.sharonZ.slowdown.util.AppLog
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -53,10 +53,10 @@ class AppListViewModel(
                 if (apps != null) {
                     _installedApps.value = apps
                 } else {
-                    Log.w(TAG, "Loading installed apps timed out after 15 seconds")
+                    AppLog.w(TAG, "Loading installed apps timed out after 15 seconds")
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to load installed apps: ${e.message}", e)
+                AppLog.e(TAG, "Failed to load installed apps: ${e.message}", e)
             }
             _isLoading.value = false
         }
@@ -105,7 +105,7 @@ class AppListViewModel(
                     repository.syncAppUsage(appInfo.packageName)
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to toggle app ${appInfo.packageName}: ${e.message}", e)
+                AppLog.e(TAG, "Failed to toggle app ${appInfo.packageName}: ${e.message}", e)
             }
         }
     }
@@ -115,7 +115,7 @@ class AppListViewModel(
             try {
                 repository.updateMonitoredApp(app)
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to update app config ${app.packageName}: ${e.message}", e)
+                AppLog.e(TAG, "Failed to update app config ${app.packageName}: ${e.message}", e)
             }
         }
     }

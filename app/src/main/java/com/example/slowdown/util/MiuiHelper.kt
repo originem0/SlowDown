@@ -3,7 +3,6 @@ package com.sharonZ.slowdown.util
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.util.Log
 
 /**
  * MIUI 特定功能帮助类
@@ -57,9 +56,9 @@ object MiuiHelper {
             ) as java.lang.reflect.Method
 
             setHiddenApiExemptions.invoke(vmRuntime, arrayOf("L"))
-            Log.d(TAG, "[MiuiHelper] Successfully unsealed hidden API via meta-reflection")
+            AppLog.d(TAG, "[MiuiHelper] Successfully unsealed hidden API via meta-reflection")
         } catch (e: Exception) {
-            Log.e(TAG, "[MiuiHelper] Meta-reflection failed: ${e.message}")
+            AppLog.e(TAG, "[MiuiHelper] Meta-reflection failed: ${e.message}")
             // 尝试备用方法
             tryUnsealViaUnsafe()
         }
@@ -89,9 +88,9 @@ object MiuiHelper {
             setHiddenApiExemptionsMethod.isAccessible = true
             setHiddenApiExemptionsMethod.invoke(vmRuntime, arrayOf("L"))
 
-            Log.d(TAG, "[MiuiHelper] Successfully unsealed hidden API via Unsafe")
+            AppLog.d(TAG, "[MiuiHelper] Successfully unsealed hidden API via Unsafe")
         } catch (e: Exception) {
-            Log.e(TAG, "[MiuiHelper] Unsafe method also failed: ${e.message}")
+            AppLog.e(TAG, "[MiuiHelper] Unsafe method also failed: ${e.message}")
         }
     }
 
@@ -106,7 +105,7 @@ object MiuiHelper {
      */
     fun addMiuiFlags(intent: Intent): Boolean {
         if (!isMiui()) {
-            Log.d(TAG, "[MiuiHelper] Not MIUI device, skip setting MiuiFlags")
+            AppLog.d(TAG, "[MiuiHelper] Not MIUI device, skip setting MiuiFlags")
             return false
         }
 
@@ -114,12 +113,12 @@ object MiuiHelper {
         try {
             val addMiuiFlagsMethod = Intent::class.java.getMethod("addMiuiFlags", Int::class.javaPrimitiveType)
             addMiuiFlagsMethod.invoke(intent, MIUI_FLAGS_ALLOW_BACKGROUND)
-            Log.d(TAG, "[MiuiHelper] Successfully called addMiuiFlags(0x2)")
+            AppLog.d(TAG, "[MiuiHelper] Successfully called addMiuiFlags(0x2)")
             return true
         } catch (e: NoSuchMethodException) {
-            Log.d(TAG, "[MiuiHelper] addMiuiFlags method not found, trying field reflection")
+            AppLog.d(TAG, "[MiuiHelper] addMiuiFlags method not found, trying field reflection")
         } catch (e: Exception) {
-            Log.e(TAG, "[MiuiHelper] addMiuiFlags failed: ${e.message}")
+            AppLog.e(TAG, "[MiuiHelper] addMiuiFlags failed: ${e.message}")
         }
 
         // 方法2: 直接设置 mMiuiFlags 字段
@@ -127,22 +126,22 @@ object MiuiHelper {
             val field = Intent::class.java.getDeclaredField("mMiuiFlags")
             field.isAccessible = true
             field.setInt(intent, MIUI_FLAGS_ALLOW_BACKGROUND)
-            Log.d(TAG, "[MiuiHelper] Successfully set mMiuiFlags = 0x2 via field reflection")
+            AppLog.d(TAG, "[MiuiHelper] Successfully set mMiuiFlags = 0x2 via field reflection")
             return true
         } catch (e: NoSuchFieldException) {
-            Log.e(TAG, "[MiuiHelper] mMiuiFlags field not found (may not be MIUI ROM)")
+            AppLog.e(TAG, "[MiuiHelper] mMiuiFlags field not found (may not be MIUI ROM)")
         } catch (e: Exception) {
-            Log.e(TAG, "[MiuiHelper] Failed to set mMiuiFlags: ${e.message}")
+            AppLog.e(TAG, "[MiuiHelper] Failed to set mMiuiFlags: ${e.message}")
         }
 
         // 方法3: 尝试使用 setMiuiFlags 方法
         try {
             val setMiuiFlagsMethod = Intent::class.java.getMethod("setMiuiFlags", Int::class.javaPrimitiveType)
             setMiuiFlagsMethod.invoke(intent, MIUI_FLAGS_ALLOW_BACKGROUND)
-            Log.d(TAG, "[MiuiHelper] Successfully called setMiuiFlags(0x2)")
+            AppLog.d(TAG, "[MiuiHelper] Successfully called setMiuiFlags(0x2)")
             return true
         } catch (e: Exception) {
-            Log.e(TAG, "[MiuiHelper] setMiuiFlags also failed: ${e.message}")
+            AppLog.e(TAG, "[MiuiHelper] setMiuiFlags also failed: ${e.message}")
         }
 
         return false
@@ -152,11 +151,13 @@ object MiuiHelper {
      * 检查应用是否有 MIUI 后台弹出界面权限
      * OpCode 10021 = OP_BACKGROUND_START_ACTIVITY
      *
-     * @return true 如果有权限或非 MIUI，false 如果 MIUI 且没有权限
+     * 三态返回是刻意设计：检测手段本身是反射调用 MIUI 内部 API，
+     * ROM 升级随时可能让它失效。"检测不出来"和"被用户拒绝"必须区分——
+     * 前者绝不能触发任何自动降级行为（如关闭保护服务）。
      */
-    fun canBackgroundStart(context: Context): Boolean {
+    fun backgroundStartStatus(context: Context): BackgroundStartStatus {
         if (!isMiui()) {
-            return true // 非 MIUI 默认允许
+            return BackgroundStartStatus.GRANTED // 非 MIUI 无此限制
         }
 
         return try {
@@ -176,12 +177,22 @@ object MiuiHelper {
 
             // 0 = MODE_ALLOWED, 1 = MODE_IGNORED, 2 = MODE_ERRORED, 3 = MODE_DEFAULT
             val allowed = result == 0 || result == 3
-            Log.d(TAG, "[MiuiHelper] canBackgroundStart check: opCode=$opCode, result=$result, allowed=$allowed")
-            allowed
+            AppLog.d(TAG, "[MiuiHelper] backgroundStartStatus check: opCode=$opCode, result=$result, allowed=$allowed")
+            if (allowed) BackgroundStartStatus.GRANTED else BackgroundStartStatus.DENIED
         } catch (e: Exception) {
-            Log.e(TAG, "[MiuiHelper] Failed to check canBackgroundStart: ${e.message}")
-            // 检查失败时假设没有权限
-            false
+            AppLog.e(TAG, "[MiuiHelper] Failed to check backgroundStartStatus: ${e.message}")
+            BackgroundStartStatus.UNKNOWN
         }
     }
 }
+
+/**
+ * MIUI"后台弹出界面"权限的检测结果。
+ * UNKNOWN = 反射检测失败（内部 API 变更等），不代表权限被拒绝。
+ */
+enum class BackgroundStartStatus {
+    GRANTED,
+    DENIED,
+    UNKNOWN
+}
+

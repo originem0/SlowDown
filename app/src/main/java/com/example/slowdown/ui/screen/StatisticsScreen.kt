@@ -274,7 +274,8 @@ private fun WeeklyBarSection(
         } else {
             // 转换为 BarData
             val maxMinutes = weeklyUsage.maxOfOrNull { it.totalMinutes }?.toFloat() ?: 1f
-            val barData = remember(weeklyUsage) {
+            val countPattern = stringResource(R.string.intervention_count_short)
+            val barData = remember(weeklyUsage, countPattern) {
                 weeklyUsage.map { day ->
                     BarData(
                         label = day.dayOfWeek,
@@ -282,7 +283,7 @@ private fun WeeklyBarSection(
                         displayText = formatDuration(day.totalMinutes),
                         isSelected = day.isSelected,
                         secondaryValue = day.interventionCount,
-                        secondaryText = if (day.interventionCount > 0) "${day.interventionCount}次" else ""
+                        secondaryText = if (day.interventionCount > 0) String.format(countPattern, day.interventionCount) else ""
                     )
                 }
             }

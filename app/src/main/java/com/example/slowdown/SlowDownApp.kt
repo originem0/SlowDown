@@ -1,10 +1,11 @@
 package com.sharonZ.slowdown
 
 import android.app.Application
-import android.util.Log
+import com.sharonZ.slowdown.util.AppLog
 import com.sharonZ.slowdown.data.local.AppDatabase
 import com.sharonZ.slowdown.data.preferences.UserPreferences
 import com.sharonZ.slowdown.data.repository.SlowDownRepository
+import com.sharonZ.slowdown.util.LocaleHelper
 import com.sharonZ.slowdown.util.MiuiHelper
 import com.sharonZ.slowdown.util.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
@@ -37,8 +38,18 @@ class SlowDownApp : Application() {
     var cachedLanguage: String = "en"
         private set
 
-    // Application 级别的协程作用域
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    /**
+     * 应用所选语言的 Context（用于 Activity 之外取字符串：通知、Service、
+     * 持 applicationContext 的 ViewModel）。Application context 本身不参与
+     * per-Activity 的 LocaleHelper 流程，直接 getString 会落到系统语言。
+     */
+    fun localizedAppContext(): android.content.Context =
+        LocaleHelper.setLocale(this, cachedLanguage)
+
+    // Application 级别的协程作用域。
+    // 公开给"必须比 Activity/ViewModel 活得久"的写操作使用（如干预记录落库），
+    // 避免 viewModelScope 随 finish() 取消导致写入丢失（Bug #3）。
+    val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun attachBaseContext(base: android.content.Context?) {
         super.attachBaseContext(base)
@@ -61,15 +72,15 @@ class SlowDownApp : Application() {
         applicationScope.launch {
             try {
                 cachedLanguage = userPreferences.appLanguage.first()
-                Log.d(TAG, "[Language Cache] Initial language loaded: $cachedLanguage")
+                AppLog.d(TAG, "[Language Cache] Initial language loaded: $cachedLanguage")
 
                 // 持续监听语言变化并更新缓存
                 userPreferences.appLanguage.collect { newLanguage ->
                     cachedLanguage = newLanguage
-                    Log.d(TAG, "[Language Cache] Language updated: $newLanguage")
+                    AppLog.d(TAG, "[Language Cache] Language updated: $newLanguage")
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "[Language Cache] Failed to load language, using default", e)
+                AppLog.e(TAG, "[Language Cache] Failed to load language, using default", e)
                 cachedLanguage = "en"
             }
         }
@@ -83,22 +94,22 @@ class SlowDownApp : Application() {
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
 
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            Log.e(TAG, "===== UNCAUGHT EXCEPTION =====")
-            Log.e(TAG, "Thread: ${thread.name}")
-            Log.e(TAG, "Exception: ${throwable.javaClass.simpleName}")
-            Log.e(TAG, "Message: ${throwable.message}")
-            Log.e(TAG, "Stack trace:", throwable)
+            AppLog.e(TAG, "===== UNCAUGHT EXCEPTION =====")
+            AppLog.e(TAG, "Thread: ${thread.name}")
+            AppLog.e(TAG, "Exception: ${throwable.javaClass.simpleName}")
+            AppLog.e(TAG, "Message: ${throwable.message}")
+            AppLog.e(TAG, "Stack trace:", throwable)
 
             // Log cause chain
             var cause = throwable.cause
             var depth = 0
             while (cause != null && depth < 5) {
-                Log.e(TAG, "Caused by: ${cause.javaClass.simpleName}: ${cause.message}")
+                AppLog.e(TAG, "Caused by: ${cause.javaClass.simpleName}: ${cause.message}")
                 cause = cause.cause
                 depth++
             }
 
-            Log.e(TAG, "==============================")
+            AppLog.e(TAG, "==============================")
 
             // Pass to default handler (which will crash the app, but we've logged it)
             defaultHandler?.uncaughtException(thread, throwable)

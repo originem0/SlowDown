@@ -83,9 +83,9 @@ fun DashboardScreen(
                 Column {
                     Text(stringResource(R.string.please_enable_permissions))
                     Spacer(modifier = Modifier.height(8.dp))
-                    permissionState.missingRequiredPermissions.forEach { permission ->
+                    permissionState.missingRequiredPermissions.forEach { permissionResId ->
                         Text(
-                            text = "• $permission",
+                            text = "• ${stringResource(permissionResId)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )

@@ -1,8 +1,9 @@
 package com.sharonZ.slowdown.ui.overlay
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
-import android.util.Log
+import com.sharonZ.slowdown.util.AppLog
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -59,7 +60,8 @@ class OverlayActivity : ComponentActivity() {
     }
 
     private val viewModel: OverlayViewModel by viewModels {
-        OverlayViewModel.Factory((application as SlowDownApp).repository)
+        val app = application as SlowDownApp
+        OverlayViewModel.Factory(app.repository, app.applicationScope)
     }
 
     override fun attachBaseContext(newBase: Context?) {
@@ -76,38 +78,61 @@ class OverlayActivity : ComponentActivity() {
         super.attachBaseContext(localizedContext)
     }
 
+    /** 弹窗参数。单例 Activity 被 REORDER_TO_FRONT 复用时通过 onNewIntent 整体替换 */
+    private data class OverlayArgs(
+        val packageName: String,
+        val appName: String,
+        val countdownSeconds: Int,
+        val redirectPackage: String?,
+        val redirectAppName: String,
+        val isLimitReached: Boolean,
+        val usedMinutes: Int,
+        val limitMinutes: Int
+    )
+
+    // Bug #7：singleTop + REORDER_TO_FRONT 下旧实例会被复用，extras 必须是可更新状态，
+    // 否则后台残留的旧弹窗被带回前台时显示的是上一个应用的"继续使用"按钮
+    private var overlayArgs by mutableStateOf<OverlayArgs?>(null)
+
+    private fun parseArgs(intent: Intent): OverlayArgs? {
+        val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME) ?: return null
+        return OverlayArgs(
+            packageName = packageName,
+            appName = intent.getStringExtra(EXTRA_APP_NAME) ?: packageName,
+            countdownSeconds = intent.getIntExtra(EXTRA_COUNTDOWN_SECONDS, 10),
+            redirectPackage = intent.getStringExtra(EXTRA_REDIRECT_PACKAGE),
+            redirectAppName = intent.getStringExtra(EXTRA_REDIRECT_APP_NAME)
+                ?: getString(R.string.overlay_redirect_app_default),
+            isLimitReached = intent.getBooleanExtra(EXTRA_IS_LIMIT_REACHED, false),
+            usedMinutes = intent.getIntExtra(EXTRA_USED_MINUTES, 0),
+            limitMinutes = intent.getIntExtra(EXTRA_LIMIT_MINUTES, 0)
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        Log.d(TAG, "[Overlay] onCreate called")
+        AppLog.d(TAG, "[Overlay] onCreate called")
 
         // 取消通知
         NotificationHelper.cancelNotification(this)
 
-        // 设置窗口属性
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-            WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
-        )
+        // 锁屏之上显示并点亮屏幕（FSI 回退场景）。
+        // 不再使用 FLAG_DISMISS_KEYGUARD（Bug #5）：健康提醒没有任何理由解除用户的锁屏
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
 
-        val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME) ?: run {
-            Log.e(TAG, "[Overlay] No packageName in intent, finishing")
+        val args = parseArgs(intent) ?: run {
+            AppLog.e(TAG, "[Overlay] No packageName in intent, finishing")
             finish()
             return
         }
-        val appName = intent.getStringExtra(EXTRA_APP_NAME) ?: packageName
-        val countdownSeconds = intent.getIntExtra(EXTRA_COUNTDOWN_SECONDS, 10)
-        val redirectPackage = intent.getStringExtra(EXTRA_REDIRECT_PACKAGE)
-        val redirectAppName = intent.getStringExtra(EXTRA_REDIRECT_APP_NAME) ?: getString(R.string.overlay_redirect_app_default)
-        val isLimitReached = intent.getBooleanExtra(EXTRA_IS_LIMIT_REACHED, false)
-        val usedMinutes = intent.getIntExtra(EXTRA_USED_MINUTES, 0)
-        val limitMinutes = intent.getIntExtra(EXTRA_LIMIT_MINUTES, 0)
+        overlayArgs = args
 
-        Log.d(TAG, "[Overlay] packageName=$packageName, appName=$appName, countdown=$countdownSeconds, isLimitReached=$isLimitReached")
+        AppLog.d(TAG, "[Overlay] packageName=${args.packageName}, appName=${args.appName}, countdown=${args.countdownSeconds}, isLimitReached=${args.isLimitReached}")
 
-        viewModel.startCountdown(packageName, appName, countdownSeconds)
+        viewModel.startCountdown(args.packageName, args.appName, args.countdownSeconds)
 
         setContent {
             // 异步加载自定义提醒语，避免阻塞 UI 渲染
@@ -122,42 +147,56 @@ class OverlayActivity : ComponentActivity() {
             }
 
             SlowDownTheme {
-                MindfulOverlayScreen(
-                    viewModel = viewModel,
-                    appName = appName,
-                    totalSeconds = countdownSeconds,
-                    redirectPackage = redirectPackage,
-                    redirectAppName = redirectAppName,
-                    isLimitReached = isLimitReached,
-                    usedMinutes = usedMinutes,
-                    limitMinutes = limitMinutes,
-                    customReminderText = customReminderText,
-                    onContinue = {
-                        viewModel.recordAndFinish("continued")
-                        try {
-                            PackageUtils.launchApp(this, packageName)
-                        } catch (e: Exception) {
-                            Log.e(TAG, "[Overlay] Failed to launch app $packageName: ${e.message}")
+                overlayArgs?.let { current ->
+                    MindfulOverlayScreen(
+                        viewModel = viewModel,
+                        appName = current.appName,
+                        totalSeconds = current.countdownSeconds,
+                        redirectPackage = current.redirectPackage,
+                        redirectAppName = current.redirectAppName,
+                        isLimitReached = current.isLimitReached,
+                        usedMinutes = current.usedMinutes,
+                        limitMinutes = current.limitMinutes,
+                        customReminderText = customReminderText,
+                        onContinue = {
+                            viewModel.recordAndFinish("continued")
+                            try {
+                                PackageUtils.launchApp(this, current.packageName)
+                            } catch (e: Exception) {
+                                AppLog.e(TAG, "[Overlay] Failed to launch app ${current.packageName}: ${e.message}")
+                            }
+                            finish()
+                        },
+                        onRedirect = { redirectPkg ->
+                            viewModel.recordAndFinish("redirected")
+                            try {
+                                PackageUtils.launchApp(this, redirectPkg)
+                            } catch (e: Exception) {
+                                AppLog.e(TAG, "[Overlay] Failed to launch redirect app $redirectPkg: ${e.message}")
+                            }
+                            finish()
+                        },
+                        onCancel = {
+                            viewModel.recordAndFinish("cancelled")
+                            PackageUtils.goHome(this)
+                            finish()
                         }
-                        finish()
-                    },
-                    onRedirect = { redirectPkg ->
-                        viewModel.recordAndFinish("redirected")
-                        try {
-                            PackageUtils.launchApp(this, redirectPkg)
-                        } catch (e: Exception) {
-                            Log.e(TAG, "[Overlay] Failed to launch redirect app $redirectPkg: ${e.message}")
-                        }
-                        finish()
-                    },
-                    onCancel = {
-                        viewModel.recordAndFinish("cancelled")
-                        PackageUtils.goHome(this)
-                        finish()
-                    }
-                )
+                    )
+                }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        AppLog.d(TAG, "[Overlay] onNewIntent: refreshing args for reused instance")
+        NotificationHelper.cancelNotification(this)
+
+        val args = parseArgs(intent) ?: return
+        overlayArgs = args
+        // 新一轮干预：重启倒计时
+        viewModel.startCountdown(args.packageName, args.appName, args.countdownSeconds)
     }
 
     @Deprecated("Deprecated in Java")

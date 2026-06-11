@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.sharonZ.slowdown.data.repository.SlowDownRepository
+import com.sharonZ.slowdown.util.BackgroundStartStatus
 import com.sharonZ.slowdown.util.MiuiHelper
 import com.sharonZ.slowdown.util.PermissionHelper
 import kotlinx.coroutines.flow.*
@@ -70,7 +71,7 @@ class SettingsViewModel(
     }
 
     fun refreshPermissions() {
-        val isMiui = PermissionHelper.isMiui()
+        val isMiui = MiuiHelper.isMiui()
         val currentUsageStatsEnabled = PermissionHelper.hasUsageStatsPermission(context)
 
         _permissionState.value = PermissionState(
@@ -79,8 +80,8 @@ class SettingsViewModel(
             batteryOptimizationDisabled = PermissionHelper.isIgnoringBatteryOptimizations(context),
             usageStatsEnabled = currentUsageStatsEnabled,
             isMiui = isMiui,
-            // 使用 MiuiHelper 检测实际权限状态
-            miuiBackgroundPopupGranted = if (isMiui) MiuiHelper.canBackgroundStart(context) else true,
+            // 三态检测：反射失败 → UNKNOWN，不等同于被拒绝
+            miuiBackgroundPopup = if (isMiui) MiuiHelper.backgroundStartStatus(context) else BackgroundStartStatus.GRANTED,
             miuiAutoStartConfirmed = miuiAutoStartConfirmed.value,
             miuiBackgroundPopupConfirmed = miuiBackgroundPopupConfirmed.value,
             miuiBatterySaverConfirmed = miuiBatterySaverConfirmed.value,

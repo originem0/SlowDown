@@ -10,14 +10,20 @@ import com.sharonZ.slowdown.data.local.dao.UsageRecordDao
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
-import android.util.Log
+import com.sharonZ.slowdown.util.AppLog
 import com.sharonZ.slowdown.data.local.entity.InterventionRecord
 import com.sharonZ.slowdown.data.local.entity.MonitoredApp
 import com.sharonZ.slowdown.data.local.entity.UsageRecord
 import com.sharonZ.slowdown.data.preferences.UserPreferences
+import com.sharonZ.slowdown.service.ForegroundEvent
+import com.sharonZ.slowdown.service.UsageStatsParser
+import com.sharonZ.slowdown.util.DayStartTicker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -28,7 +34,9 @@ class SlowDownRepository(
     private val monitoredAppDao: MonitoredAppDao,
     private val usageRecordDao: UsageRecordDao,
     private val userPreferences: UserPreferences,
-    private val context: Context
+    private val context: Context,
+    // 可注入的"今日"边界源（Bug #9：跨午夜后统计必须翻转到新一天）
+    private val dayTicker: DayStartTicker = DayStartTicker()
 ) {
     companion object {
         private const val TAG = "SlowDownRepository"
@@ -67,7 +75,7 @@ class SlowDownRepository(
         val deletedInterventions = interventionDao.deleteRecordsBefore(cutoffTime)
         val deletedUsageRecords = usageRecordDao.deleteRecordsBefore(cutoffDate)
 
-        Log.d(TAG, "Cleaned old data: $deletedInterventions interventions, $deletedUsageRecords usage records")
+        AppLog.d(TAG, "Cleaned old data: $deletedInterventions interventions, $deletedUsageRecords usage records")
         Pair(deletedInterventions, deletedUsageRecords)
     }
 
@@ -85,19 +93,30 @@ class SlowDownRepository(
     // Interventions
     suspend fun recordIntervention(record: InterventionRecord) = interventionDao.insert(record)
 
-    fun getTodayCount(): Flow<Int> = interventionDao.getCountSince(getTodayStart())
-    fun getTodaySavedMinutes(): Flow<Int> = interventionDao.getSavedMinutesSince(getTodayStart())
-    fun getTodaySuccessRate(): Flow<SuccessRateStat> = interventionDao.getSuccessRateSince(getTodayStart())
-    fun getWeeklyStats(): Flow<List<DailyStat>> = interventionDao.getDailyStats(getWeekStart())
-    fun getTopApps(): Flow<List<AppStat>> = interventionDao.getTopApps(getWeekStart())
+    /**
+     * 日期边界随午夜翻转（Bug #9）。
+     * 旧实现把 getTodayStart() 在 Flow 构造时固化，ViewModel 跨午夜后
+     * "今日数据"仍锚在昨天零点。dayTicker 每天零点重新发射，
+     * flatMapLatest 用新边界重建底层 Room 查询。
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun <T> todayBound(query: (Long) -> Flow<T>): Flow<T> =
+        dayTicker.dayStartFlow().distinctUntilChanged().flatMapLatest { start -> query(start) }
+
+    fun getTodayCount(): Flow<Int> = todayBound { interventionDao.getCountSince(it) }
+    fun getTodaySavedMinutes(): Flow<Int> = todayBound { interventionDao.getSavedMinutesSince(it) }
+    fun getTodaySuccessRate(): Flow<SuccessRateStat> = todayBound { interventionDao.getSuccessRateSince(it) }
+    // 周起点也会随跨天进入新一周，所以同样挂在 dayTicker 上、每天重算
+    fun getWeeklyStats(): Flow<List<DailyStat>> = todayBound { interventionDao.getDailyStats(getWeekStart()) }
+    fun getTopApps(): Flow<List<AppStat>> = todayBound { interventionDao.getTopApps(getWeekStart()) }
     fun getRecentInterventions(limit: Int = 20): Flow<List<InterventionRecord>> = interventionDao.getRecent(limit)
-    fun getTodayInterventions(): Flow<List<InterventionRecord>> = interventionDao.getTodayRecords(getTodayStart())
+    fun getTodayInterventions(): Flow<List<InterventionRecord>> = todayBound { interventionDao.getTodayRecords(it) }
 
-    // 新增：平均决策时间（秒）
-    fun getTodayAverageDecisionTime(): Flow<Float?> = interventionDao.getAverageDecisionTime(getTodayStart())
+    // 平均决策时间（秒）
+    fun getTodayAverageDecisionTime(): Flow<Float?> = todayBound { interventionDao.getAverageDecisionTime(it) }
 
-    // 新增：时段分布
-    fun getTodayHourlyDistribution(): Flow<List<HourlyStat>> = interventionDao.getHourlyDistribution(getTodayStart())
+    // 时段分布
+    fun getTodayHourlyDistribution(): Flow<List<HourlyStat>> = todayBound { interventionDao.getHourlyDistribution(it) }
 
     // 新增：获取日期范围内的每日拦截统计
     suspend fun getDailyStatsBetween(startTime: Long, endTime: Long): List<DailyStat> =
@@ -154,13 +173,9 @@ class SlowDownRepository(
      * 更新指定应用的使用分钟数（今日）
      * 使用 UPSERT 操作确保数据一致性
      *
-     * 注意：此方法接收的是绝对值（不是增量），会直接覆盖数据库中的记录
-     * 调用方需确保传入的 minutes 是完整的今日累计值
-     *
-     * 数据源优先级：
-     * 1. UsageStatsManager 同步操作（权威数据源，来自Android系统）
-     * 2. 实时追踪（手动累加，在同步间隙提供快速更新）
-     * 两者都使用绝对值更新，由定期同步确保最终一致性
+     * 注意：此方法接收的是绝对值（不是增量），会直接覆盖数据库中的记录。
+     * 唯一写入者是 UsageStats 同步（syncUsageFor）——v2 重构后不再有
+     * 第二条"实时累加"写入路径，数据库的值永远可由系统统计复现。
      */
     suspend fun updateUsageMinutes(packageName: String, minutes: Int) {
         // 边界值验证：使用分钟数应该在合理范围内（0-1440分钟，即一天）
@@ -179,11 +194,11 @@ class SlowDownRepository(
     }
 
     /**
-     * 获取指定应用今日使用时间（Flow）
+     * 获取指定应用今日使用时间（Flow，跨午夜自动翻转到新一天）
      */
-    fun getTodayUsage(packageName: String): Flow<Int> {
+    fun getTodayUsage(packageName: String): Flow<Int> = todayBound {
         val today = getTodayDateString()
-        return usageRecordDao.getTodayRecords(today).map { records ->
+        usageRecordDao.getTodayRecords(today).map { records ->
             records.find { it.packageName == packageName }?.usageMinutes ?: 0
         }
     }
@@ -209,96 +224,34 @@ class SlowDownRepository(
 
     /**
      * 同步所有已监控应用的今日使用时长
-     * 从 UsageStatsManager 获取并更新到数据库
+     * @return 本次写入数据库的包名集合（用于同步完成回调）
      */
-    suspend fun syncAllMonitoredAppsUsage() = withContext(Dispatchers.IO) {
-        try {
-            val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            if (usageStatsManager == null) {
-                Log.w(TAG, "UsageStatsManager not available")
-                return@withContext
-            }
-
-            val apps = monitoredApps.first()
-            if (apps.isEmpty()) {
-                Log.d(TAG, "No monitored apps to sync")
-                return@withContext
-            }
-
-            val endTime = System.currentTimeMillis()
-            val startTime = getTodayStart()
-
-            val usageEvents = usageStatsManager.queryEvents(startTime, endTime)
-            if (usageEvents == null) {
-                Log.d(TAG, "No usage events available")
-                return@withContext
-            }
-
-            // 收集所有应用的前台时间
-            val packageNames = apps.map { it.packageName }.toSet()
-            val foregroundTimes = mutableMapOf<String, Long>()
-            val lastForegroundTimes = mutableMapOf<String, Long>()
-
-            val event = UsageEvents.Event()
-            while (usageEvents.hasNextEvent()) {
-                usageEvents.getNextEvent(event)
-                if (event.packageName !in packageNames) continue
-
-                when (event.eventType) {
-                    @Suppress("DEPRECATION")
-                    UsageEvents.Event.MOVE_TO_FOREGROUND,
-                    UsageEvents.Event.ACTIVITY_RESUMED -> {
-                        lastForegroundTimes[event.packageName] = event.timeStamp
-                    }
-                    @Suppress("DEPRECATION")
-                    UsageEvents.Event.MOVE_TO_BACKGROUND,
-                    UsageEvents.Event.ACTIVITY_PAUSED -> {
-                        val lastTime = lastForegroundTimes[event.packageName] ?: 0
-                        if (lastTime > 0) {
-                            val duration = event.timeStamp - lastTime
-                            if (duration > 0) {
-                                foregroundTimes[event.packageName] =
-                                    (foregroundTimes[event.packageName] ?: 0) + duration
-                            }
-                            lastForegroundTimes[event.packageName] = 0
-                        }
-                    }
-                }
-            }
-
-            // 处理仍在前台的应用
-            val currentTime = System.currentTimeMillis()
-            for ((pkg, lastTime) in lastForegroundTimes) {
-                if (lastTime > 0) {
-                    foregroundTimes[pkg] = (foregroundTimes[pkg] ?: 0) + (currentTime - lastTime)
-                }
-            }
-
-            // 更新数据库
-            var syncedCount = 0
-            for ((pkg, timeMs) in foregroundTimes) {
-                val minutes = (timeMs / 1000 / 60).toInt()
-                if (minutes > 0) {
-                    updateUsageMinutes(pkg, minutes)
-                    syncedCount++
-                }
-            }
-
-            Log.d(TAG, "Synced usage for $syncedCount apps out of ${apps.size} monitored apps")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to sync all apps usage: ${e.message}", e)
+    suspend fun syncAllMonitoredAppsUsage(): Set<String> {
+        val packages = monitoredApps.first().map { it.packageName }.toSet()
+        if (packages.isEmpty()) {
+            AppLog.d(TAG, "No monitored apps to sync")
+            return emptySet()
         }
+        return syncUsageFor(packages)
     }
 
     /**
      * 同步单个应用的今日使用时长
      */
-    suspend fun syncAppUsage(packageName: String) = withContext(Dispatchers.IO) {
+    suspend fun syncAppUsage(packageName: String) {
+        syncUsageFor(setOf(packageName))
+    }
+
+    /**
+     * 唯一的 UsageStats → 数据库同步实现（Bug #2/#20：此前同样的解析逻辑有三份拷贝）。
+     * 事件解析委托给纯函数 UsageStatsParser，本方法只负责取系统事件流和落库。
+     */
+    private suspend fun syncUsageFor(packages: Set<String>): Set<String> = withContext(Dispatchers.IO) {
         try {
             val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             if (usageStatsManager == null) {
-                Log.w(TAG, "UsageStatsManager not available")
-                return@withContext
+                AppLog.w(TAG, "UsageStatsManager not available")
+                return@withContext emptySet()
             }
 
             val endTime = System.currentTimeMillis()
@@ -306,49 +259,58 @@ class SlowDownRepository(
 
             val usageEvents = usageStatsManager.queryEvents(startTime, endTime)
             if (usageEvents == null) {
-                Log.d(TAG, "No usage events available")
-                return@withContext
+                AppLog.d(TAG, "No usage events available (permission might not be granted)")
+                return@withContext emptySet()
             }
 
-            var foregroundTimeMs = 0L
-            var lastForegroundTime = 0L
+            val foregroundMs = UsageStatsParser.foregroundMsByPackage(
+                events = drainEvents(usageEvents, packages),
+                windowStartMs = startTime,
+                windowEndMs = endTime,
+                monitoredPackages = packages
+            )
 
-            val event = UsageEvents.Event()
-            while (usageEvents.hasNextEvent()) {
-                usageEvents.getNextEvent(event)
-                if (event.packageName != packageName) continue
-
-                when (event.eventType) {
-                    @Suppress("DEPRECATION")
-                    UsageEvents.Event.MOVE_TO_FOREGROUND,
-                    UsageEvents.Event.ACTIVITY_RESUMED -> {
-                        lastForegroundTime = event.timeStamp
-                    }
-                    @Suppress("DEPRECATION")
-                    UsageEvents.Event.MOVE_TO_BACKGROUND,
-                    UsageEvents.Event.ACTIVITY_PAUSED -> {
-                        if (lastForegroundTime > 0) {
-                            val duration = event.timeStamp - lastForegroundTime
-                            if (duration > 0) {
-                                foregroundTimeMs += duration
-                            }
-                            lastForegroundTime = 0
-                        }
-                    }
+            val updated = mutableSetOf<String>()
+            for ((pkg, ms) in foregroundMs) {
+                val minutes = (ms / 1000 / 60).toInt()
+                if (minutes > 0) {
+                    updateUsageMinutes(pkg, minutes)
+                    updated.add(pkg)
                 }
             }
 
-            if (lastForegroundTime > 0) {
-                foregroundTimeMs += System.currentTimeMillis() - lastForegroundTime
-            }
-
-            val minutes = (foregroundTimeMs / 1000 / 60).toInt()
-            if (minutes > 0) {
-                Log.d(TAG, "Synced usage for $packageName: $minutes minutes")
-                updateUsageMinutes(packageName, minutes)
-            }
+            AppLog.d(TAG, "Synced usage for ${updated.size}/${packages.size} apps")
+            updated
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to sync usage for $packageName: ${e.message}", e)
+            AppLog.e(TAG, "Failed to sync usage: ${e.message}", e)
+            emptySet()
         }
+    }
+
+    /**
+     * 把 Android 的 UsageEvents 流转换为可测试的中性事件列表
+     */
+    private fun drainEvents(usageEvents: UsageEvents, packages: Set<String>): List<ForegroundEvent> {
+        val out = ArrayList<ForegroundEvent>()
+        val event = UsageEvents.Event()
+        while (usageEvents.hasNextEvent()) {
+            usageEvents.getNextEvent(event)
+            val pkg = event.packageName ?: continue
+            if (pkg !in packages) continue
+
+            val kind = when (event.eventType) {
+                // MOVE_TO_FOREGROUND/BACKGROUND 在 API 29 后废弃，但为兼容仍需处理
+                @Suppress("DEPRECATION")
+                UsageEvents.Event.MOVE_TO_FOREGROUND,
+                UsageEvents.Event.ACTIVITY_RESUMED -> ForegroundEvent.Kind.TO_FOREGROUND
+                @Suppress("DEPRECATION")
+                UsageEvents.Event.MOVE_TO_BACKGROUND,
+                UsageEvents.Event.ACTIVITY_PAUSED -> ForegroundEvent.Kind.TO_BACKGROUND
+                else -> null
+            } ?: continue
+
+            out.add(ForegroundEvent(pkg, kind, event.timeStamp))
+        }
+        return out
     }
 }

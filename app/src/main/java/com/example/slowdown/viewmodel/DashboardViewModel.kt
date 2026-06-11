@@ -11,6 +11,7 @@ import com.sharonZ.slowdown.data.local.dao.HourlyStat
 import com.sharonZ.slowdown.data.local.dao.SuccessRateStat
 import com.sharonZ.slowdown.data.local.entity.InterventionRecord
 import com.sharonZ.slowdown.data.repository.SlowDownRepository
+import com.sharonZ.slowdown.util.BackgroundStartStatus
 import com.sharonZ.slowdown.util.MiuiHelper
 import com.sharonZ.slowdown.util.PermissionHelper
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -214,25 +216,28 @@ class DashboardViewModel(
     }
 
     fun refreshPermissions() {
-        val isMiui = PermissionHelper.isMiui()
+        val isMiui = MiuiHelper.isMiui()
         val newState = PermissionState(
             accessibilityEnabled = PermissionHelper.isAccessibilityEnabled(context),
             overlayEnabled = PermissionHelper.canDrawOverlays(context),
             batteryOptimizationDisabled = PermissionHelper.isIgnoringBatteryOptimizations(context),
             usageStatsEnabled = PermissionHelper.hasUsageStatsPermission(context),
             isMiui = isMiui,
-            // 使用 MiuiHelper 检测实际权限状态
-            miuiBackgroundPopupGranted = if (isMiui) MiuiHelper.canBackgroundStart(context) else true,
+            // 三态检测：反射失败 → UNKNOWN，不等同于被拒绝
+            miuiBackgroundPopup = if (isMiui) MiuiHelper.backgroundStartStatus(context) else BackgroundStartStatus.GRANTED,
             miuiAutoStartConfirmed = miuiAutoStartConfirmed.value,
             miuiBatterySaverConfirmed = miuiBatterySaverConfirmed.value,
             miuiLockAppConfirmed = miuiLockAppConfirmed.value
         )
         _permissionState.value = newState
 
-        // 如果必要权限不足，自动关闭 Protection
-        if (!newState.allRequiredPermissionsGranted && serviceEnabled.value) {
+        // 只有权限被确定性拒绝/缺失才自动关闭保护（UNKNOWN 不算）；
+        // 并且以持久化的开关状态为准，而不是 stateIn 的初始占位值
+        if (newState.shouldAutoDisableService) {
             viewModelScope.launch {
-                repository.setServiceEnabled(false)
+                if (repository.serviceEnabled.first()) {
+                    repository.setServiceEnabled(false)
+                }
             }
         }
     }

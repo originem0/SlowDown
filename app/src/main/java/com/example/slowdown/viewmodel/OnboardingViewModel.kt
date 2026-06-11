@@ -18,6 +18,7 @@ import com.sharonZ.slowdown.data.local.entity.MonitoredApp
 import com.sharonZ.slowdown.data.preferences.UserPreferences
 import com.sharonZ.slowdown.data.repository.SlowDownRepository
 import com.sharonZ.slowdown.ui.onboarding.AppInfo
+import com.sharonZ.slowdown.util.BackgroundStartStatus
 import com.sharonZ.slowdown.util.MiuiHelper
 import com.sharonZ.slowdown.util.PermissionHelper
 import kotlinx.coroutines.Dispatchers
@@ -84,7 +85,7 @@ class OnboardingViewModel(
     // Permissions
     // ========================================
     fun refreshPermissions() {
-        val isMiui = PermissionHelper.isMiui()
+        val isMiui = MiuiHelper.isMiui()
         val items = mutableListOf<PermissionItem>()
 
         // 必要权限 - CRITICAL
@@ -126,7 +127,8 @@ class OnboardingViewModel(
                 titleResId = R.string.background_popup,
                 descriptionResId = R.string.background_popup_subtitle,
                 icon = Icons.Outlined.OpenInNew,
-                isGranted = MiuiHelper.canBackgroundStart(context),
+                // 引导页展示用：UNKNOWN 显示为未确认，引导用户去检查（不阻断任何功能）
+                isGranted = MiuiHelper.backgroundStartStatus(context) == BackgroundStartStatus.GRANTED,
                 intentAction = "miui_app_settings",  // 特殊标识，在 requestPermission 中处理
                 priority = PermissionPriority.CRITICAL
             ))

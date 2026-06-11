@@ -36,16 +36,15 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // Get the saved language preference synchronously
-        // Note: runBlocking is necessary here because attachBaseContext is called
-        // synchronously by the Android system and locale must be set immediately.
-        // Using withTimeoutOrNull to prevent ANR if DataStore hangs.
+        // attachBaseContext 是同步回调，locale 必须立即确定。
+        // 热启动直接用 cachedLanguage（<1ms）；冷启动缓存可能尚未加载，
+        // 给 DataStore 最多 200ms（原来是 1000ms 的主线程阻塞），超时回退缓存值
         val app = newBase.applicationContext as? SlowDownApp
         val language = if (app != null) {
             runBlocking {
-                withTimeoutOrNull(1000L) {  // 1 second timeout
+                withTimeoutOrNull(200L) {
                     app.userPreferences.appLanguage.first()
-                } ?: "en"  // Default to English if timeout
+                } ?: app.cachedLanguage
             }
         } else {
             "en"
@@ -99,7 +98,9 @@ class MainActivity : ComponentActivity() {
                         }
                         showOnboarding -> {
                             val onboardingViewModel: OnboardingViewModel = viewModel(
-                                factory = OnboardingViewModel.Factory(repository, this@MainActivity)
+                                // ViewModel 比 Activity 活得久（语言切换会 recreate()），
+                                // 必须持 applicationContext，否则每次重建泄漏一个 Activity（Bug #6）
+                                factory = OnboardingViewModel.Factory(repository, applicationContext)
                             )
                             OnboardingScreen(
                                 viewModel = onboardingViewModel,
@@ -111,7 +112,7 @@ class MainActivity : ComponentActivity() {
                             SlowDownNavGraph(
                                 navController = navController,
                                 repository = repository,
-                                context = this@MainActivity
+                                context = applicationContext
                             )
                         }
                     }

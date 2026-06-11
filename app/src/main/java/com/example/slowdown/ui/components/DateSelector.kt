@@ -8,8 +8,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sharonZ.slowdown.R
 
 /**
  * 日期选择器组件
@@ -34,7 +36,7 @@ fun DateSelector(
         IconButton(onClick = onPreviousDay) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                contentDescription = "前一天",
+                contentDescription = stringResource(R.string.date_selector_previous_day),
                 tint = MaterialTheme.colorScheme.primary
             )
         }
@@ -54,7 +56,7 @@ fun DateSelector(
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = "后一天",
+                contentDescription = stringResource(R.string.date_selector_next_day),
                 tint = if (canSelectNext)
                     MaterialTheme.colorScheme.primary
                 else

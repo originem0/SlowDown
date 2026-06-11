@@ -22,9 +22,6 @@ interface UsageRecordDao {
     suspend fun getRecordsByDates(dates: List<String>): List<UsageRecord>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(record: UsageRecord)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(record: UsageRecord)
 
     @Query("""

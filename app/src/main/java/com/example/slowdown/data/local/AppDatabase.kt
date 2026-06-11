@@ -15,8 +15,8 @@ import com.sharonZ.slowdown.data.local.entity.UsageRecord
 
 @Database(
     entities = [InterventionRecord::class, MonitoredApp::class, UsageRecord::class],
-    version = 6,
-    exportSchema = false
+    version = 7,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
 
@@ -107,6 +107,25 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // 从版本6迁移到版本7：索引改为实体声明（Bug #10）。
+        // 老用户的迁移建索引用的是自定义名（idx_*），实体声明后 Room 期望默认命名
+        // （index_<table>_<columns>）——这里把旧名索引替换为 Room 命名，
+        // 使升级用户与全新安装的 schema 完全一致，未来迁移校验不会因索引名不一致而崩溃。
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("DROP INDEX IF EXISTS idx_intervention_timestamp")
+                database.execSQL("DROP INDEX IF EXISTS idx_intervention_package_time")
+                database.execSQL("""
+                    CREATE INDEX IF NOT EXISTS index_intervention_records_timestamp
+                    ON intervention_records(timestamp)
+                """.trimIndent())
+                database.execSQL("""
+                    CREATE INDEX IF NOT EXISTS index_intervention_records_packageName_timestamp
+                    ON intervention_records(packageName, timestamp)
+                """.trimIndent())
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -114,7 +133,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "slowdown_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)  // 降级时重建数据库，避免崩溃
                     .build()
                 INSTANCE = instance

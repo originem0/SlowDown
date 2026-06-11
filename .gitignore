@@ -17,6 +17,7 @@ local.properties
 # Tool configurations
 .agent/
 .shared/
+.claude/settings.local.json
 nul
 __pycache__/
 *.pyc
@@ -25,8 +26,13 @@ __pycache__/
 *.keystore
 *.jks
 
-# Build scripts
-*.bat
+# Built artifacts must not live in the repo (distribute via GitHub Releases)
+*.apk
+*.aab
+
+# Local build scripts (contain machine-specific paths; gradlew.bat must stay tracked)
+/build_release.bat
+/create_keystore.bat
 
 # Temporary documentation (session logs, scratch files)
 docs/Claude Code.txt

@@ -55,10 +55,7 @@ object PermissionHelper {
         context.startActivity(intent)
     }
 
-    // MIUI specific
-    fun isMiui(): Boolean {
-        return Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)
-    }
+    // MIUI 判定统一走 MiuiHelper.isMiui()（此前两处重复实现）
 
     fun openMiuiAutoStartSettings(context: Context) {
         try {

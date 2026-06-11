@@ -306,4 +306,37 @@
     <string name="about_licenses_subtitle">Third-party libraries we use</string>
     <string name="about_copyright">© 2025 sharonZ</string>
     <string name="about_made_with_love">Made with ❤️</string>
+
+    <!-- Notifications (Bug #13: were hardcoded Chinese in NotificationHelper) -->
+    <string name="notification_channel_intervention_name">App Intervention</string>
+    <string name="notification_channel_intervention_desc">Shows the intervention screen when a monitored app is opened</string>
+    <string name="notification_channel_foreground_name">Background Service</string>
+    <string name="notification_channel_foreground_desc">Keeps the app running in the background to monitor app launches</string>
+    <string name="notification_channel_usage_warning_name">Usage Time Reminders</string>
+    <string name="notification_channel_usage_warning_desc">Reminds you when app usage reaches its daily limit</string>
+    <string name="notification_intervention_title">SlowDown</string>
+    <string name="notification_intervention_text_opening">You are opening %1$s</string>
+    <string name="notification_intervention_text_limit">%1$s has reached today\'s limit</string>
+    <string name="notification_foreground_title">SlowDown is running</string>
+    <string name="notification_foreground_text">Monitoring app launches…</string>
+    <string name="usage_warning_title_soft">Deep Breath Reminder</string>
+    <string name="usage_warning_content_soft">%1$s has used 80%% of its daily limit, take a break</string>
+    <string name="usage_warning_title_limit_soft">Daily Limit Reached</string>
+    <string name="usage_warning_content_limit_soft">%1$s has reached its daily usage limit</string>
+    <string name="usage_warning_title_limit_strict">Daily Limit Reached (Strict)</string>
+    <string name="usage_warning_content_limit_strict">%1$s has reached its daily limit; reopening will keep being intercepted</string>
+
+    <!-- Short day-of-week labels for the weekly chart -->
+    <string name="day_short_monday">Mon</string>
+    <string name="day_short_tuesday">Tue</string>
+    <string name="day_short_wednesday">Wed</string>
+    <string name="day_short_thursday">Thu</string>
+    <string name="day_short_friday">Fri</string>
+    <string name="day_short_saturday">Sat</string>
+    <string name="day_short_sunday">Sun</string>
+
+    <string name="statistics_date_pattern" translatable="false">MMM d, yyyy</string>
+    <string name="date_selector_previous_day">Previous day</string>
+    <string name="date_selector_next_day">Next day</string>
+    <string name="intervention_count_short">%1$d times</string>
 </resources>

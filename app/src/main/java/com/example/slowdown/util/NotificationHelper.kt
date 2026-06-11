@@ -7,10 +7,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.sharonZ.slowdown.MainActivity
 import com.sharonZ.slowdown.R
+import com.sharonZ.slowdown.SlowDownApp
 import com.sharonZ.slowdown.service.UsageWarningType
 import com.sharonZ.slowdown.ui.overlay.OverlayActivity
 
@@ -29,38 +29,44 @@ object NotificationHelper {
 
     private const val TAG = "SlowDown"
     private const val CHANNEL_ID = "slowdown_intervention"
-    private const val CHANNEL_NAME = "应用干预"
-    private const val NOTIFICATION_ID = 1001
+    private const val NOTIFICATION_ID = NotificationIds.INTERVENTION
 
     // 前台服务通知 - 防止 MIUI 冻结 AccessibilityService
     private const val FOREGROUND_CHANNEL_ID = "slowdown_foreground"
-    private const val FOREGROUND_CHANNEL_NAME = "后台运行"
-    const val FOREGROUND_NOTIFICATION_ID = 1002
+    const val FOREGROUND_NOTIFICATION_ID = NotificationIds.FOREGROUND_SERVICE
 
-    // 使用时间警告通知
+    // 使用时间警告通知（ID 按包名动态分配，见 NotificationIds.usageWarning）
     private const val USAGE_WARNING_CHANNEL_ID = "slowdown_usage_warning"
-    private const val USAGE_WARNING_CHANNEL_NAME = "使用时间提醒"
-    private const val USAGE_WARNING_NOTIFICATION_ID = 1003
+
+    /**
+     * 通知文案要跟随应用内选择的语言（Bug #13：此前全部硬编码中文）。
+     * Service/Application context 不参与 per-Activity 的 LocaleHelper 流程，
+     * 直接 getString 会落到系统语言，所以这里统一包一层。
+     */
+    private fun localized(context: Context): Context =
+        (context.applicationContext as? SlowDownApp)?.localizedAppContext() ?: context
 
     fun createNotificationChannel(context: Context) {
+        val ctx = localized(context)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            CHANNEL_NAME,
+            ctx.getString(R.string.notification_channel_intervention_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "用于在打开监控应用时显示干预界面"
+            description = ctx.getString(R.string.notification_channel_intervention_desc)
             setShowBadge(false)
             enableVibration(true)
-            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            // 锁屏隐藏内容：通知正文包含用户正在打开的应用名，属于行为隐私
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
         }
 
         // 前台服务通知渠道 - 低优先级，静音
         val foregroundChannel = NotificationChannel(
             FOREGROUND_CHANNEL_ID,
-            FOREGROUND_CHANNEL_NAME,
+            ctx.getString(R.string.notification_channel_foreground_name),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "保持应用在后台运行，监控应用启动"
+            description = ctx.getString(R.string.notification_channel_foreground_desc)
             setShowBadge(false)
             enableVibration(false)
             setSound(null, null)
@@ -69,10 +75,10 @@ object NotificationHelper {
         // 使用时间警告通知渠道
         val usageWarningChannel = NotificationChannel(
             USAGE_WARNING_CHANNEL_ID,
-            USAGE_WARNING_CHANNEL_NAME,
+            ctx.getString(R.string.notification_channel_usage_warning_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "提醒应用使用时间达到限额"
+            description = ctx.getString(R.string.notification_channel_usage_warning_desc)
             setShowBadge(true)
             enableVibration(true)
         }
@@ -81,7 +87,7 @@ object NotificationHelper {
         notificationManager.createNotificationChannel(channel)
         notificationManager.createNotificationChannel(foregroundChannel)
         notificationManager.createNotificationChannel(usageWarningChannel)
-        Log.d(TAG, "[NotificationHelper] Notification channels created")
+        AppLog.d(TAG, "[NotificationHelper] Notification channels created")
     }
 
     /**
@@ -103,7 +109,7 @@ object NotificationHelper {
         usedMinutes: Int = 0,
         limitMinutes: Int = 0
     ) {
-        Log.d(TAG, "[NotificationHelper] showInterventionNotification for $appName, isLimitReached=$isLimitReached")
+        AppLog.d(TAG, "[NotificationHelper] showInterventionNotification for $appName, isLimitReached=$isLimitReached")
 
         // 创建打开 OverlayActivity 的 Intent
         val fullScreenIntent = Intent(context, OverlayActivity::class.java).apply {
@@ -126,20 +132,21 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // 构建通知 - 根据是否达到限额显示不同文案
+        // 构建通知 - 根据是否达到限额显示不同文案（跟随应用内语言）
+        val ctx = localized(context)
         val contentText = if (isLimitReached) {
-            "$appName 已达到今日限额"
+            ctx.getString(R.string.notification_intervention_text_limit, appName)
         } else {
-            "你正在打开 $appName"
+            ctx.getString(R.string.notification_intervention_text_opening, appName)
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("慢下来")
+            .setContentTitle(ctx.getString(R.string.notification_intervention_title))
             .setContentText(contentText)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM) // 关键：使用闹钟类别
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setOngoing(true) // 持续通知，防止被滑掉
             // 关键：设置 Full-Screen Intent
@@ -149,7 +156,7 @@ object NotificationHelper {
 
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.notify(NOTIFICATION_ID, notification)
-        Log.d(TAG, "[NotificationHelper] Notification with full-screen intent sent")
+        AppLog.d(TAG, "[NotificationHelper] Notification with full-screen intent sent")
     }
 
     /**
@@ -173,8 +180,8 @@ object NotificationHelper {
 
         return NotificationCompat.Builder(context, FOREGROUND_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("SlowDown 正在运行")
-            .setContentText("监控应用启动中...")
+            .setContentTitle(localized(context).getString(R.string.notification_foreground_title))
+            .setContentText(localized(context).getString(R.string.notification_foreground_text))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setContentIntent(pendingIntent)
@@ -212,7 +219,7 @@ object NotificationHelper {
                 }
                 context.startActivity(intent)
             } catch (e: Exception) {
-                Log.e(TAG, "[NotificationHelper] Failed to open full-screen intent settings: ${e.message}")
+                AppLog.e(TAG, "[NotificationHelper] Failed to open full-screen intent settings: ${e.message}")
             }
         }
     }
@@ -226,17 +233,22 @@ object NotificationHelper {
         appName: String,
         warningType: UsageWarningType
     ) {
-        Log.d(TAG, "[NotificationHelper] showUsageWarningNotification for $appName, type: $warningType")
+        AppLog.d(TAG, "[NotificationHelper] showUsageWarningNotification for $appName, type: $warningType")
 
+        val ctx = localized(context)
         val (title, content) = when (warningType) {
             UsageWarningType.SOFT_REMINDER -> {
-                "深呼吸提醒" to "$appName 已使用 80% 的每日限额，请注意休息"
+                ctx.getString(R.string.usage_warning_title_soft) to
+                        ctx.getString(R.string.usage_warning_content_soft, appName)
             }
             UsageWarningType.LIMIT_REACHED_SOFT -> {
-                "已达每日限额" to "$appName 今日使用时间已达限额"
+                ctx.getString(R.string.usage_warning_title_limit_soft) to
+                        ctx.getString(R.string.usage_warning_content_limit_soft, appName)
             }
             UsageWarningType.LIMIT_REACHED_STRICT -> {
-                "已达每日限额（强制）" to "$appName 今日使用时间已达限额，应用已关闭"
+                // 注意措辞必须诚实：strict 模式是反复弹窗拦截，并没有真正"关闭"应用
+                ctx.getString(R.string.usage_warning_title_limit_strict) to
+                        ctx.getString(R.string.usage_warning_content_limit_strict, appName)
             }
         }
 
@@ -262,9 +274,9 @@ object NotificationHelper {
             .build()
 
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        // 使用包名的哈希值作为通知 ID，这样同一个应用的警告会更新而不是累加
-        val notificationId = USAGE_WARNING_NOTIFICATION_ID + packageName.hashCode() % 1000
+        // 每个应用稳定 ID（同应用更新而非堆叠），与固定 ID 区隔离，详见 NotificationIds
+        val notificationId = NotificationIds.usageWarning(packageName)
         notificationManager.notify(notificationId, notification)
-        Log.d(TAG, "[NotificationHelper] Usage warning notification sent with id: $notificationId")
+        AppLog.d(TAG, "[NotificationHelper] Usage warning notification sent with id: $notificationId")
     }
 }

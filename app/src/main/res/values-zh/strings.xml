@@ -306,4 +306,37 @@
     <string name="about_licenses_subtitle">我们使用的第三方库</string>
     <string name="about_copyright">© 2025 sharonZ</string>
     <string name="about_made_with_love">用 ❤️ 制作</string>
+
+    <!-- 通知（Bug #13：原先硬编码在 NotificationHelper 里） -->
+    <string name="notification_channel_intervention_name">应用干预</string>
+    <string name="notification_channel_intervention_desc">用于在打开监控应用时显示干预界面</string>
+    <string name="notification_channel_foreground_name">后台运行</string>
+    <string name="notification_channel_foreground_desc">保持应用在后台运行，监控应用启动</string>
+    <string name="notification_channel_usage_warning_name">使用时间提醒</string>
+    <string name="notification_channel_usage_warning_desc">提醒应用使用时间达到限额</string>
+    <string name="notification_intervention_title">慢下来</string>
+    <string name="notification_intervention_text_opening">你正在打开 %1$s</string>
+    <string name="notification_intervention_text_limit">%1$s 已达到今日限额</string>
+    <string name="notification_foreground_title">SlowDown 正在运行</string>
+    <string name="notification_foreground_text">监控应用启动中…</string>
+    <string name="usage_warning_title_soft">深呼吸提醒</string>
+    <string name="usage_warning_content_soft">%1$s 已使用 80%% 的每日限额，请注意休息</string>
+    <string name="usage_warning_title_limit_soft">已达每日限额</string>
+    <string name="usage_warning_content_limit_soft">%1$s 今日使用时间已达限额</string>
+    <string name="usage_warning_title_limit_strict">已达每日限额（强制模式）</string>
+    <string name="usage_warning_content_limit_strict">%1$s 今日使用时间已达限额，继续打开将被持续拦截</string>
+
+    <!-- 周图表的星期短标签 -->
+    <string name="day_short_monday">一</string>
+    <string name="day_short_tuesday">二</string>
+    <string name="day_short_wednesday">三</string>
+    <string name="day_short_thursday">四</string>
+    <string name="day_short_friday">五</string>
+    <string name="day_short_saturday">六</string>
+    <string name="day_short_sunday">日</string>
+
+    <string name="statistics_date_pattern" translatable="false">yyyy年M月d日</string>
+    <string name="date_selector_previous_day">前一天</string>
+    <string name="date_selector_next_day">后一天</string>
+    <string name="intervention_count_short">%1$d次</string>
 </resources>

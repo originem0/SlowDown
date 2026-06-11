@@ -4,13 +4,15 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.sharonZ.slowdown.R
+import com.sharonZ.slowdown.SlowDownApp
 import com.sharonZ.slowdown.data.local.entity.MonitoredApp
 import com.sharonZ.slowdown.data.local.entity.UsageRecord
 import com.sharonZ.slowdown.data.repository.SlowDownRepository
 import com.sharonZ.slowdown.util.AppInfo
 import com.sharonZ.slowdown.util.PackageUtils
 import com.sharonZ.slowdown.util.formatDuration
-import android.util.Log
+import com.sharonZ.slowdown.util.AppLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
@@ -37,8 +39,12 @@ class StatisticsViewModel(
         private const val TAG = "StatisticsViewModel"
     }
 
-    // 日期格式化
-    private val dateFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINESE)
+    // 日期格式化：模式与语言都跟随应用内语言设置（此前硬编码中文格式给所有语言）
+    private fun dateFormatter(): DateTimeFormatter {
+        val ctx = localizedContext()
+        val locale = ctx.resources.configuration.locales[0]
+        return DateTimeFormatter.ofPattern(ctx.getString(R.string.statistics_date_pattern), locale)
+    }
 
     // 应用信息缓存
     private val _installedApps = MutableStateFlow<Map<String, AppInfo>>(emptyMap())
@@ -54,7 +60,7 @@ class StatisticsViewModel(
 
     // 格式化的日期文字
     val formattedDate: StateFlow<String> = _selectedDate.map { date ->
-        date.format(dateFormatter)
+        date.format(dateFormatter())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
     // 今日使用总计（分钟）
@@ -276,7 +282,7 @@ class StatisticsViewModel(
                             weekDays.add(
                                 DayUsageData(
                                     date = date,
-                                    dayOfWeek = getDayOfWeekChinese(date.dayOfWeek),
+                                    dayOfWeek = getDayOfWeekLabel(date.dayOfWeek),
                                     totalMinutes = dayTotal,
                                     interventionCount = interventionsByDate[dateStr] ?: 0,
                                     isSelected = date == targetDate
@@ -339,10 +345,10 @@ class StatisticsViewModel(
                         true // 返回成功标志
                     }
                     if (result == null) {
-                        Log.w(TAG, "Statistics loading timed out after 10 seconds")
+                        AppLog.w(TAG, "Statistics loading timed out after 10 seconds")
                     }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to load statistics: ${e.message}", e)
+                    AppLog.e(TAG, "Failed to load statistics: ${e.message}", e)
                     // 出错时保持当前数据，不清空
                 }
 
@@ -359,22 +365,31 @@ class StatisticsViewModel(
     }
 
     /**
+     * 取按应用内语言本地化的 Context。
+     * 本 ViewModel 持有的是 applicationContext（Bug #6 修复后），
+     * 直接 getString 会落到系统语言而不是用户选择的语言。
+     */
+    private fun localizedContext(): Context =
+        (context.applicationContext as? SlowDownApp)?.localizedAppContext() ?: context
+
+    /**
      * 格式化分钟数为 "X小时 Y分钟" 格式（本地化）
      */
     fun formatDuration(minutes: Int): String {
-        return com.sharonZ.slowdown.util.formatDuration(context, minutes)
+        return com.sharonZ.slowdown.util.formatDuration(localizedContext(), minutes)
     }
 
-    private fun getDayOfWeekChinese(dayOfWeek: DayOfWeek): String {
-        return when (dayOfWeek) {
-            DayOfWeek.MONDAY -> "一"
-            DayOfWeek.TUESDAY -> "二"
-            DayOfWeek.WEDNESDAY -> "三"
-            DayOfWeek.THURSDAY -> "四"
-            DayOfWeek.FRIDAY -> "五"
-            DayOfWeek.SATURDAY -> "六"
-            DayOfWeek.SUNDAY -> "日"
+    private fun getDayOfWeekLabel(dayOfWeek: DayOfWeek): String {
+        val resId = when (dayOfWeek) {
+            DayOfWeek.MONDAY -> R.string.day_short_monday
+            DayOfWeek.TUESDAY -> R.string.day_short_tuesday
+            DayOfWeek.WEDNESDAY -> R.string.day_short_wednesday
+            DayOfWeek.THURSDAY -> R.string.day_short_thursday
+            DayOfWeek.FRIDAY -> R.string.day_short_friday
+            DayOfWeek.SATURDAY -> R.string.day_short_saturday
+            DayOfWeek.SUNDAY -> R.string.day_short_sunday
         }
+        return localizedContext().getString(resId)
     }
 
     class Factory(
