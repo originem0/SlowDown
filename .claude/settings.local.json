@@ -120,7 +120,22 @@
       "Bash(grep:*)",
       "Bash(git rm:*)",
       "Bash(git log:*)",
-      "Bash(python:*)"
+      "Bash(python:*)",
+      "Bash(adb shell:*)",
+      "Bash(git merge:*)",
+      "Bash(git check-ignore *)",
+      "Bash(awk -F'\"' '{t+=$2; s+=$4; f+=$6; e+=$8} END {print \"total=\"t\" skipped=\"s\" failures=\"f\" errors=\"e}')",
+      "Bash(awk -F'\"' '{t+=$2; f+=$6; e+=$8} END {print \"tests=\"t\" failures=\"f\" errors=\"e}')",
+      "Bash(sed -i 's|%1$s has reached today'\\\\''s limit|%1$s has reached today\\\\\\\\'\\\\''s limit|' app/src/main/res/values/strings.xml)",
+      "Bash(sed -n '319p' app/src/main/res/values/strings.xml)",
+      "Bash(awk -F: '{print $1\":\"$2}')",
+      "Bash(sed -n '485p;500p' app/src/main/java/com/example/slowdown/service/AppMonitorService.kt)",
+      "Bash(sed -n '20,30p' app/src/main/java/com/example/slowdown/ui/components/HorizontalBarChart.kt)",
+      "Bash(sed -n '498,502p' app/src/main/java/com/example/slowdown/ui/overlay/OverlayActivity.kt)",
+      "Bash(sed -n '16p' app/src/main/java/com/example/slowdown/data/local/entity/MonitoredApp.kt)",
+      "Bash(sed -i 's/contentDescription = \"前一天\"/contentDescription = stringResource\\(R.string.date_selector_previous_day\\)/; s/contentDescription = \"后一天\"/contentDescription = stringResource\\(R.string.date_selector_next_day\\)/' app/src/main/java/com/example/slowdown/ui/components/DateSelector.kt)",
+      "Bash(sed -i 's/secondaryText = if \\(day.interventionCount > 0\\) \"${day.interventionCount}次\" else \"\"/secondaryText = if \\(day.interventionCount > 0\\) stringResource\\(R.string.intervention_count_short, day.interventionCount\\) else \"\"/' app/src/main/java/com/example/slowdown/ui/screen/StatisticsScreen.kt)",
+      "Bash(gh auth *)"
     ]
   }
 }
