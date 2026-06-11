@@ -55,15 +55,28 @@ SlowDown/
 ## 开发环境配置
 
 ### 必需工具
-- **Android Studio**: Hedgehog (2023.1.1) 或更高版本
-- **JDK**: 17
-- **Kotlin**: 1.9+
-- **Gradle**: 8.0+
+- **Android Studio**: Ladybug (2024.2) 或更高版本
+- **JDK**: 17+（项目以 JDK 21 验证）
+- **Kotlin**: 2.2+（AGP 9.0）
+- **Gradle**: 使用项目自带 wrapper（`./gradlew`）
 
 ### 项目配置
-- **Minimum SDK**: 23 (Android 6.0)
-- **Target SDK**: 34 (Android 14)
-- **Compile SDK**: 34
+- **Minimum SDK**: 29 (Android 10)
+- **Target SDK**: 35 (Android 15)
+- **Compile SDK**: 35
+
+### 签名配置（重要）
+
+release 签名凭据从 `local.properties`（已 gitignore）读取，**绝不写入任何被跟踪的文件**：
+
+```properties
+RELEASE_STORE_FILE=slowdown-release-v2.keystore
+RELEASE_STORE_PASSWORD=...
+RELEASE_KEY_ALIAS=slowdown
+RELEASE_KEY_PASSWORD=...
+```
+
+缺失时 `assembleRelease` 产出未签名 APK 并打印警告。历史教训：旧密码曾硬编码在 build.gradle.kts 并进入 git 历史，导致 v1.2.0 被迫轮换签名密钥、全体用户卸载重装。
 
 ### 关键依赖
 ```groovy
@@ -97,16 +110,18 @@ implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutines_ver
 
 2. **日志规范**
    ```kotlin
-   // 使用统一的 TAG 格式
+   // 统一使用 AppLog 包装（util/AppLog.kt）：
+   // d 仅 debug 构建输出（release 裁剪，防行为日志泄漏），w/e 始终保留
    companion object {
        private const val TAG = "SlowDown"  // 或 "SlowDownApp"
    }
 
    // 使用方括号标记功能模块
-   Log.d(TAG, "[Service] onAccessibilityEvent: type=$eventType, pkg=$pkg")
-   Log.d(TAG, "[UsageWarning] $packageName in cooldown")
-   Log.d(TAG, "[VideoAppCheck] Starting timer for $packageName")
+   AppLog.d(TAG, "[Service] onAccessibilityEvent: type=$eventType, pkg=$pkg")
+   AppLog.d(TAG, "[UsageWarning] $packageName in cooldown")
+   AppLog.d(TAG, "[VideoAppCheck] Starting timer for $packageName")
    ```
+   不要直接使用 `android.util.Log`（AppLog 自身除外）。
 
 3. **协程使用**
    ```kotlin
@@ -173,6 +188,8 @@ implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutines_ver
 2. **版本管理**
    - 修改 Entity 后必须增加 `version`
    - 在 `getInstance()` 中注册新的 Migration
+   - `exportSchema = true`：构建会更新 `app/schemas/` 下的 schema JSON，**必须随版本提交**（迁移审查依据）
+   - 索引声明在 `@Entity(indices=...)` 上，不要只在迁移脚本里建（全新安装不执行迁移）；迁移建索引用 Room 默认命名 `index_<table>_<columns>`，保持升级与新装 schema 一致
    - 永远不要使用 `fallbackToDestructiveMigration()`（会丢失用户数据）
 
 ---
@@ -258,51 +275,62 @@ docs: add monitoring optimization design document
 
 ## 测试策略
 
-### 单元测试
+当前共 **76 个 JVM 单元测试**，每次提交前必须全绿：
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+### 核心原则：提取纯函数，测真实现
+
+历史教训：早期测试把生产逻辑**复制**进测试文件再断言（生产代码改了测试也不会红）。
+正确做法是把逻辑提取成无 Android 依赖的纯单元，测试直接调用生产代码：
 
 ```kotlin
-// 使用 JUnit 5 + MockK
+// 真实示例：UsageWarningPolicyTest 测的是生产函数本身
 @Test
-fun `checkCooldown returns false when in cooldown period`() {
-    // Given
-    val cooldownMap = ConcurrentHashMap<String, Long>()
-    cooldownMap["com.test.app"] = System.currentTimeMillis()
+fun `at 100 percent strict mode returns limit reached strict`() {
+    assertEquals(
+        UsageWarningType.LIMIT_REACHED_STRICT,
+        UsageWarningPolicy.decideWarning(usedMinutes = 60, dailyLimitMinutes = 60, limitMode = "strict")
+    )
+}
 
-    // When
-    val result = checkCooldown("com.test.app", cooldownMap, 5)
-
-    // Then
-    assertFalse(result)
+// 真实示例：CooldownGateTest 用可注入时钟测原子性
+@Test
+fun `first acquire succeeds and second within cooldown fails`() {
+    var fakeNow = 1_000_000L
+    val gate = CooldownGate { fakeNow }
+    assertTrue(gate.tryAcquire("app.a", 60_000))
+    fakeNow += 30_000
+    assertFalse(gate.tryAcquire("app.a", 60_000))
 }
 ```
 
-### 集成测试
+可参考的既有模式：
+- 可注入时钟（`CooldownGate`、`DayStartTicker`）/ 可注入 ticker（`SlowDownRepository`）
+- 中性事件类型隔离 Android API（`ForegroundEvent` ← UsageEvents）
+- mockk + Turbine + 协程 test（ViewModel 行为测试，见 `DashboardViewModelAutoDisableTest`）
+- 必须比 Activity 活得久的写操作走外部 scope，并有 clear 后不丢数据的回归测试（`OverlayViewModelRecordTest`）
 
-```kotlin
-// 使用 AndroidX Test
-@RunWith(AndroidJUnit4::class)
-class UsageTrackingManagerTest {
-    @get:Rule
-    val instantTaskExecutorRule = InstantTaskExecutorRule()
+### 设备端测试
 
-    @Test
-    fun syncUsageData_updatesDatabase() = runTest {
-        // 测试 UsageStatsManager 数据同步
-    }
-}
+```bash
+./gradlew connectedDebugAndroidTest   # 需连接设备/模拟器
 ```
+
+覆盖：全新安装数据库索引存在性（`DatabaseIndicesTest`）、弹窗 onNewIntent 刷新（`OverlayActivityNewIntentTest`）。
 
 ### 手动测试清单
 
 **每次发布前必须测试**：
 - [ ] 无限制应用 + 软提醒模式
-- [ ] 无限制应用 + 强制模式
-- [ ] 有限制应用 < 80%
-- [ ] 有限制应用 ≥ 80%
-- [ ] 有限制应用 ≥ 100% + 软模式
-- [ ] 有限制应用 ≥ 100% + 强制模式
-- [ ] 短视频模式（抖音/B站）
-- [ ] MIUI 设备兼容性
+- [ ] 无限制应用 + 强制模式（确认 10s 内不连弹、通知一天一次）
+- [ ] 有限制应用 < 80% / ≥ 80% / ≥ 100% 软 / ≥ 100% 强制
+- [ ] 短视频模式（抖音/B站）+ **锁屏揣兜 1 分钟不亮屏**
+- [ ] 跨午夜后 Dashboard "今日"数据归零
+- [ ] 语言切换后通知文案跟随
+- [ ] MIUI 设备兼容性（含权限检测失败时保护开关不被静默关闭）
 - [ ] Samsung One UI 兼容性
 
 ---
@@ -320,30 +348,34 @@ class UsageTrackingManagerTest {
 ### 发布步骤
 
 1. **更新版本号**
-   ```groovy
+   ```kotlin
    // app/build.gradle.kts
-   versionCode = 2
-   versionName = "1.1.0"
+   versionCode = 3
+   versionName = "1.2.0"
    ```
 
 2. **更新 CHANGELOG.md**
    - 移动 [Unreleased] 内容到新版本号下
    - 添加发布日期
 
-3. **构建签名 APK**
+3. **跑全量测试 + 构建签名 APK**
    ```bash
-   ./gradlew assembleRelease
+   ./gradlew testDebugUnitTest assembleRelease
    ```
+   签名凭据需已配置在 `local.properties`（见"开发环境配置 → 签名配置"）。
+   验证签名：`apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`
 
 4. **创建 Git Tag**
    ```bash
-   git tag -a v1.1.0 -m "Release v1.1.0"
-   git push origin v1.1.0
+   git tag -a v1.2.0 -m "Release v1.2.0"
+   git push origin main --tags
    ```
 
 5. **发布到 GitHub Releases**
-   - 上传 APK
-   - 复制 CHANGELOG 内容作为 Release Notes
+   ```bash
+   gh release create v1.2.0 slowdown-v1.2.0.apk --title "v1.2.0" --notes-file <notes>
+   ```
+   Release Notes 取自 CHANGELOG 对应版本段落。APK 文件命名 `slowdown-v<版本>.apk`，**不要提交进仓库**（已 gitignore，仅作为 Release 资产上传）。
 
 ---
 

@@ -6,6 +6,60 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+---
+
+## [1.2.0] - 2026-06-11
+
+> **⚠️ 升级须知 / BREAKING**：本版本更换了签名密钥（旧密钥凭据曾意外进入版本历史，
+> 出于安全考虑已轮换）。从 v1.1.x 升级需**先卸载旧版再安装**，本地数据会随卸载清除。
+
+### Security
+- Release signing credentials moved out of source control: passwords now read from gitignored `local.properties`, signing key rotated (existing sideloaded installs need a one-time uninstall/reinstall to accept the new signature)
+- Removed `QUERY_ALL_PACKAGES` permission, replaced with a scoped `<queries>` launcher-intent filter
+- Removed unused `RECEIVE_BOOT_COMPLETED` permission
+- Debug logs (which recorded every app the user opens) are now stripped from release builds via `AppLog` wrapper
+- Intervention notifications no longer reveal the target app name on the lock screen
+
+### Fixed
+- **Time tracking rebuilt on a single source of truth (UsageStats)** — removed the dual-write
+  realtime accumulator whose shared (non-per-package) buffer caused cross-app time contamination,
+  double counting between syncs, and strict-mode force-closes based on inflated data; the
+  three duplicated UsageStats parsers were unified into one tested pure function which also
+  fixes duplicate-RESUMED time loss and midnight-crossing undercount
+- MIUI background-popup detection failure (reflection broken by ROM updates) no longer
+  **silently disables protection** — detection is now tri-state and UNKNOWN never auto-disables
+- Intervention records are no longer lost when the popup closes (writes moved off the
+  cancelled viewModelScope); strict-mode warnings now record interventions at all
+- "Today" statistics now roll over at midnight instead of staying anchored to the day the
+  ViewModel was created
+- Video-app check timer stops on screen-off — popups no longer light up the screen in your
+  pocket; popups no longer dismiss the keyguard
+- Reused popup instances refresh their content via onNewIntent — no more "continue using
+  [wrong app]" button from a stale background instance
+- Strict mode no longer spams: 10s popup re-fire gate, notifications once per day, and the
+  notification no longer falsely claims the app "was closed"
+- Cooldown check-and-set is atomic — concurrent checks can no longer double-fire popups
+- Usage-warning notification IDs can no longer collide with the foreground-service
+  notification (negative hashCode bug)
+- 90-day data cleanup is actually invoked now (was dead code; database grew unboundedly)
+- Performance indices are declared on the entity so fresh installs get them too
+  (previously only upgrade migrations created them); DB schema export enabled
+- ViewModels hold applicationContext instead of the Activity (leak on every language switch)
+- Notifications, permission lists, weekday labels and date formats follow the in-app
+  language (were hardcoded Chinese); notification content hidden on lock screen
+- Main screen language load blocks at most 200ms instead of 1000ms on cold start
+
+### Added
+- Unit test suite grown from 36 to **76 tests**, with core logic (usage parsing, warning
+  thresholds, cooldown gate, day rollover, permission decisions) extracted into pure,
+  injectable units tested against the real production code
+- Instrumented tests for fresh-install DB indices and popup onNewIntent refresh
+- Room schema history export (`app/schemas/`)
+
+---
+
+## [1.1.1] - 2026-01-23
+
 ### Added
 - Custom reminder text setting - users can add personal motivational messages
 - Per-app cooldown settings - individual apps can have custom cooldown periods
@@ -24,6 +78,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Bug fix #6**: Fixed infinite loop coroutine leak (proper isActive check)
 - **Bug fix #7**: Added try-catch for app launch to prevent crashes
 - **Bug fix #8**: Removed runBlocking ANR risk in UsageWarningActivity (use cached language)
+
+### Known Issues
+- The `slowdown-v1.1.1.apk` distributed under this version name was built with `versionName "1.1.0"` / `versionCode 2` — the About page in that build displays 1.1.0
 
 ---
 
