@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.SlowDown.Overlay">
+        <item name="android:windowSplashScreenBackground">@color/overlay_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@null</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
+    </style>
+</resources>

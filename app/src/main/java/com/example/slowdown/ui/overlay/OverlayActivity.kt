@@ -6,29 +6,28 @@ import android.os.Bundle
 import com.sharonZ.slowdown.util.AppLog
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
+import com.sharonZ.slowdown.ui.components.BreathingOrb
+import com.sharonZ.slowdown.ui.components.MindfulAtmosphere
+import com.sharonZ.slowdown.ui.components.rememberMindfulBreath
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharonZ.slowdown.R
@@ -40,9 +39,6 @@ import com.sharonZ.slowdown.util.PackageUtils
 import com.sharonZ.slowdown.viewmodel.OverlayViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 class OverlayActivity : ComponentActivity() {
 
@@ -114,6 +110,14 @@ class OverlayActivity : ComponentActivity() {
         enableEdgeToEdge()
         AppLog.d(TAG, "[Overlay] onCreate called")
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                viewModel.recordAndFinish("cancelled")
+                PackageUtils.goHome(this@OverlayActivity)
+                finish()
+            }
+        })
+
         // 取消通知
         NotificationHelper.cancelNotification(this)
 
@@ -151,12 +155,10 @@ class OverlayActivity : ComponentActivity() {
                     MindfulOverlayScreen(
                         viewModel = viewModel,
                         appName = current.appName,
-                        totalSeconds = current.countdownSeconds,
                         redirectPackage = current.redirectPackage,
                         redirectAppName = current.redirectAppName,
                         isLimitReached = current.isLimitReached,
                         usedMinutes = current.usedMinutes,
-                        limitMinutes = current.limitMinutes,
                         customReminderText = customReminderText,
                         onContinue = {
                             viewModel.recordAndFinish("continued")
@@ -199,24 +201,16 @@ class OverlayActivity : ComponentActivity() {
         viewModel.startCountdown(args.packageName, args.appName, args.countdownSeconds)
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        viewModel.recordAndFinish("cancelled")
-        PackageUtils.goHome(this)
-        super.onBackPressed()
-    }
 }
 
 @Composable
 private fun MindfulOverlayScreen(
     viewModel: OverlayViewModel,
     appName: String,
-    totalSeconds: Int,
     redirectPackage: String?,
     redirectAppName: String,
     isLimitReached: Boolean,
     usedMinutes: Int,
-    limitMinutes: Int,
     customReminderText: String?,
     onContinue: () -> Unit,
     onRedirect: (String) -> Unit,
@@ -224,296 +218,154 @@ private fun MindfulOverlayScreen(
 ) {
     val countdown by viewModel.countdown.collectAsState()
     val canContinue by viewModel.canContinue.collectAsState()
+    val breath = rememberMindfulBreath()
+    val accent = if (isLimitReached) Sunlight else Mint
 
-    // 呼吸动画
-    val infiniteTransition = rememberInfiniteTransition(label = "breath")
-    val breathScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4000, easing = EaseInOutSine),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breathScale"
-    )
-
-    // 渐变背景色 - 已达限额时用更暖的色调
-    val backgroundGradient = if (isLimitReached) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF2A2632),  // 偏紫的深色
-                Color(0xFF352E42),
-                Color(0xFF3D3852)
-            )
+    Box(Modifier.fillMaxSize()) {
+        MindfulAtmosphere(
+            breathScale = breath.scale,
+            accent = accent
         )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF1A2632),  // 深蓝灰
-                Color(0xFF243442),  // 较浅的深蓝灰
-                Color(0xFF2D4A5E)   // 带一点青色的深蓝
-            )
-        )
-    }
-
-    // 备用纯色背景（确保渐变渲染失败时不会是透明/黑色）
-    val fallbackBackground = if (isLimitReached) Color(0xFF2A2632) else Color(0xFF1A2632)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(fallbackBackground)  // 底层纯色备用
-            .background(backgroundGradient), // 上层渐变
-        contentAlignment = Alignment.Center
-    ) {
-        // 背景装饰 - 柔和的圆形
-        BackgroundDecorations(breathScale)
 
         Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(32.dp)
+            modifier = Modifier
+                .widthIn(max = SlowDownDesign.readingWidth)
+                .fillMaxWidth()
+                .align(Alignment.Center)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 顶部提示语 - 根据是否达到限额显示不同文案
+            Text(
+                text = stringResource(if (isLimitReached) R.string.overlay_take_a_break else R.string.overlay_deep_breath),
+                color = accent,
+                style = MaterialTheme.typography.labelLarge,
+                letterSpacing = 2.sp
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = if (isLimitReached) stringResource(R.string.overlay_limit_reached, appName)
+                    else stringResource(R.string.overlay_about_to_open, appName),
+                color = Mist,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center
+            )
+
             if (isLimitReached) {
-                Text(
-                    text = stringResource(R.string.overlay_take_a_break),
-                    color = Color(0xFFFFB74D).copy(alpha = 0.7f),  // 橙色
-                    style = MaterialTheme.typography.titleMedium,
-                    letterSpacing = 4.sp
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = stringResource(R.string.overlay_limit_reached, appName),
-                    color = Color.White.copy(alpha = 0.9f),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // 显示使用时间
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = stringResource(R.string.overlay_used_today, usedMinutes),
-                    color = Color.White.copy(alpha = 0.6f),
+                    color = Mist.copy(alpha = 0.76f),
                     style = MaterialTheme.typography.bodyMedium
                 )
-            } else {
-                Text(
-                    text = stringResource(R.string.overlay_deep_breath),
-                    color = Color.White.copy(alpha = 0.5f),
-                    style = MaterialTheme.typography.titleMedium,
-                    letterSpacing = 4.sp
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = stringResource(R.string.overlay_about_to_open, appName),
-                    color = Color.White.copy(alpha = 0.8f),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center
-                )
             }
 
-            Spacer(modifier = Modifier.height(48.dp))
+            Spacer(Modifier.height(16.dp))
 
-            // 呼吸圈 + 倒计时
-            BreathingCountdownCircle(
-                countdown = countdown,
-                totalSeconds = totalSeconds,
-                canContinue = canContinue,
-                breathScale = breathScale,
-                isLimitReached = isLimitReached
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // 显示自定义提醒语 - 位置移至呼吸圈下方
-            if (!customReminderText.isNullOrBlank()) {
-                Text(
-                    text = "「$customReminderText」",
-                    color = Color(0xFFFFD54F),  // 金黄色
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,  // 加粗
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(16.dp))
+            BreathingOrb(
+                size = 336.dp,
+                breathScale = breath.scale,
+                accent = accent
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.semantics(mergeDescendants = true) {}
+                ) {
+                    if (canContinue) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(48.dp)
+                        )
+                    } else {
+                        Text(
+                            text = countdown.toString(),
+                            color = Color.White,
+                            style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Light
+                        )
+                        Text(
+                            text = stringResource(R.string.overlay_seconds_suffix),
+                            color = Mist.copy(alpha = 0.78f),
+                            style = MaterialTheme.typography.labelMedium,
+                            letterSpacing = 1.5.sp
+                        )
+                    }
+                }
             }
 
-            // 提示文字
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = stringResource(if (canContinue) R.string.overlay_can_continue else R.string.overlay_follow_circle),
-                color = if (canContinue) Sage400 else Color.White.copy(alpha = 0.6f),
-                style = MaterialTheme.typography.bodyMedium
+                color = if (canContinue) accent else Mist.copy(alpha = 0.84f),
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(56.dp))
-
-            // 跳转替代应用按钮
-            if (redirectPackage != null) {
-                Button(
-                    onClick = { onRedirect(redirectPackage) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Sage500
-                    )
+            if (!customReminderText.isNullOrBlank()) {
+                Spacer(Modifier.height(18.dp))
+                Surface(
+                    color = Mist.copy(alpha = 0.07f),
+                    contentColor = Mist,
+                    shape = RoundedCornerShape(18.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.overlay_open_redirect, redirectAppName),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium
+                        text = customReminderText,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center
                     )
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
             }
 
-            // 继续使用按钮
+            Spacer(Modifier.height(24.dp))
+
             Button(
                 onClick = onContinue,
                 enabled = canContinue,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (canContinue) Teal500 else Color.Gray.copy(alpha = 0.3f),
-                    disabledContainerColor = Color.Gray.copy(alpha = 0.2f)
+                    containerColor = Mint,
+                    contentColor = DeepPine,
+                    disabledContainerColor = Mist.copy(alpha = 0.12f),
+                    disabledContentColor = Mist.copy(alpha = 0.58f)
                 )
             ) {
                 Text(
-                    text = if (canContinue)
-                        stringResource(R.string.overlay_continue_using, appName)
-                    else
-                        stringResource(R.string.overlay_please_wait, countdown),
+                    text = if (canContinue) stringResource(R.string.overlay_continue_using, appName)
+                        else stringResource(R.string.overlay_please_wait, countdown),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = if (canContinue) Color.White else Color.White.copy(alpha = 0.5f)
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            if (redirectPackage != null) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { onRedirect(redirectPackage) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Mist),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Mist.copy(alpha = 0.34f))
+                ) {
+                    Text(stringResource(R.string.overlay_open_redirect, redirectAppName))
+                }
+            }
 
-            // 返回按钮 - 更低调
-            TextButton(onClick = onCancel) {
+            Spacer(Modifier.height(6.dp))
+            TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(
                     text = stringResource(R.string.overlay_give_up_go_home),
-                    color = Color.White.copy(alpha = 0.5f),
+                    color = Mist.copy(alpha = 0.76f),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
         }
     }
-}
-
-@Composable
-private fun BackgroundDecorations(breathScale: Float) {
-    // 柔和的背景圆形装饰
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val center = Offset(size.width / 2, size.height / 2 - 100)
-
-        // 外层大圆 - 非常淡
-        drawCircle(
-            color = Color.White.copy(alpha = 0.03f),
-            radius = 280.dp.toPx() * breathScale,
-            center = center
-        )
-
-        // 中层圆
-        drawCircle(
-            color = Color.White.copy(alpha = 0.02f),
-            radius = 220.dp.toPx() * breathScale,
-            center = center
-        )
-    }
-}
-
-@Composable
-private fun BreathingCountdownCircle(
-    countdown: Int,
-    totalSeconds: Int,
-    canContinue: Boolean,
-    breathScale: Float,
-    isLimitReached: Boolean = false
-) {
-    val progress = if (totalSeconds > 0) {
-        1f - (countdown.toFloat() / totalSeconds)
-    } else 1f
-
-    // 进度动画
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = tween(300),
-        label = "progress"
-    )
-
-    // 根据是否达到限额使用不同的颜色
-    val progressColor = if (isLimitReached) Color(0xFFFFB74D) else Teal500  // 橙色 vs 青色
-
-    Box(
-        modifier = Modifier.size((180 * breathScale).dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokeWidth = 8.dp.toPx()
-            val radius = (size.minDimension - strokeWidth) / 2
-            val center = Offset(size.width / 2, size.height / 2)
-
-            // 背景圈 - 淡色
-            drawCircle(
-                color = Color.White.copy(alpha = 0.1f),
-                radius = radius,
-                center = center,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-            )
-
-            // 进度圈 - 渐变
-            if (animatedProgress > 0) {
-                drawArc(
-                    brush = Brush.sweepGradient(
-                        colors = if (isLimitReached) {
-                            listOf(Color(0xFFFFB74D), Color(0xFFFF8A65), Color(0xFFFFB74D))
-                        } else {
-                            listOf(Teal500, Sage400, Teal500)
-                        },
-                        center = center
-                    ),
-                    startAngle = -90f,
-                    sweepAngle = animatedProgress * 360f,
-                    useCenter = false,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                )
-            }
-        }
-
-        // 中心内容
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (canContinue) {
-                Text(
-                    text = "✓",
-                    fontSize = 48.sp,
-                    color = if (isLimitReached) Color(0xFFFFB74D) else Sage400
-                )
-            } else {
-                Text(
-                    text = countdown.toString(),
-                    fontSize = 56.sp,
-                    fontWeight = FontWeight.Light,
-                    color = Color.White
-                )
-            }
-        }
-    }
-}
-
-// 缓动函数
-private val EaseInOutSine: Easing = Easing { fraction ->
-    (-(cos(PI * fraction) - 1) / 2).toFloat()
 }

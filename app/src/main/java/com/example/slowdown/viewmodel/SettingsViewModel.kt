@@ -1,6 +1,6 @@
 package com.sharonZ.slowdown.viewmodel
 
-import android.content.Context
+import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 class SettingsViewModel(
     private val repository: SlowDownRepository,
-    private val context: Context
+    private val context: Application
 ) : ViewModel() {
 
     val defaultCountdown: StateFlow<Int> = repository.defaultCountdown
@@ -43,6 +43,9 @@ class SettingsViewModel(
     private val _permissionState = MutableStateFlow(PermissionState())
     val permissionState: StateFlow<PermissionState> = _permissionState.asStateFlow()
 
+    private val _notificationsEnabled = MutableStateFlow(false)
+    val notificationsEnabled: StateFlow<Boolean> = _notificationsEnabled.asStateFlow()
+
     // 记录上一次使用统计权限状态，用于检测变化
     private var previousUsageStatsEnabled: Boolean = false
 
@@ -71,6 +74,7 @@ class SettingsViewModel(
     }
 
     fun refreshPermissions() {
+        _notificationsEnabled.value = PermissionHelper.areNotificationsEnabled(context)
         val isMiui = MiuiHelper.isMiui()
         val currentUsageStatsEnabled = PermissionHelper.hasUsageStatsPermission(context)
 
@@ -128,6 +132,7 @@ class SettingsViewModel(
     fun openOverlaySettings() = PermissionHelper.openOverlaySettings(context)
     fun openBatterySettings() = PermissionHelper.openBatteryOptimizationSettings(context)
     fun openUsageStatsSettings() = PermissionHelper.openUsageStatsSettings(context)
+    fun openNotificationSettings() = PermissionHelper.openNotificationSettings(context)
     fun openMiuiAutoStartSettings() = PermissionHelper.openMiuiAutoStartSettings(context)
     fun openMiuiBackgroundPopupSettings() = PermissionHelper.openMiuiBackgroundPopupSettings(context)
     fun openMiuiBatterySettings() = PermissionHelper.openMiuiBatterySettings(context)
@@ -176,7 +181,7 @@ class SettingsViewModel(
 
     class Factory(
         private val repository: SlowDownRepository,
-        private val context: Context
+        private val context: Application
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {

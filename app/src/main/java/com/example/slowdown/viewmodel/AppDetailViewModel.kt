@@ -1,6 +1,6 @@
 package com.sharonZ.slowdown.viewmodel
 
-import android.content.Context
+import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -12,12 +12,23 @@ import com.sharonZ.slowdown.util.AppLog
 import com.sharonZ.slowdown.util.PackageUtils
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class AppDetailViewModel(
     private val repository: SlowDownRepository,
-    private val context: Context,
+    private val context: Application,
     private val packageName: String
 ) : ViewModel() {
+
+    private val _loaded = MutableStateFlow(false)
+    val loaded = _loaded.asStateFlow()
+    private val _failed = MutableStateFlow(false)
+    val failed = _failed.asStateFlow()
+    private val updates = Mutex()
 
     private val _monitoredApp = MutableStateFlow<MonitoredApp?>(null)
     val monitoredApp: StateFlow<MonitoredApp?> = _monitoredApp.asStateFlow()
@@ -50,163 +61,47 @@ class AppDetailViewModel(
                 .map { apps -> apps.find { it.packageName == packageName } }
                 .collect { app ->
                     _monitoredApp.value = app
+                    _loaded.value = true
                 }
         }
     }
 
     private fun loadInstalledApps() {
         viewModelScope.launch {
-            val apps = PackageUtils.getInstalledApps(context)
+            val apps = withContext(Dispatchers.IO) { PackageUtils.getInstalledApps(context) }
             _installedApps.value = apps
             _appInfo.value = apps.find { it.packageName == packageName }
         }
     }
 
-    fun updateRedirectApp(redirectPackage: String?) {
+    // 连续切换模式、冷却、跳转时，始终从上一笔已提交的配置继续修改。
+    private fun update(change: (MonitoredApp) -> MonitoredApp) {
         viewModelScope.launch {
-            _monitoredApp.value?.let { app ->
-                val updated = app.copy(redirectPackage = redirectPackage)
-                repository.updateMonitoredApp(updated)
+            try {
+                updates.withLock {
+                    val app = repository.getMonitoredApp(packageName) ?: return@withLock
+                    repository.updateMonitoredApp(change(app))
+                    _failed.value = false
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e("AppDetail", "Unable to save changes", e)
+                _failed.value = true
             }
         }
     }
 
-    fun updateDailyLimit(minutes: Int?) {
-        viewModelScope.launch {
-            _monitoredApp.value?.let { app ->
-                val updated = app.copy(dailyLimitMinutes = minutes)
-                repository.updateMonitoredApp(updated)
-            }
-        }
-    }
-
-    fun updateLimitMode(mode: String) {
-        viewModelScope.launch {
-            _monitoredApp.value?.let { app ->
-                val updated = app.copy(limitMode = mode)
-                repository.updateMonitoredApp(updated)
-            }
-        }
-    }
-
-    /**
-     * 设置完全禁止模式（无限制+强制关闭）
-     * 选择此模式后，打开应用就会被阻止
-     */
-    fun setCompletelyBlocked() {
-        viewModelScope.launch {
-            val currentApp = _monitoredApp.value
-            if (currentApp != null) {
-                val updated = currentApp.copy(
-                    isEnabled = true,
-                    dailyLimitMinutes = null,
-                    limitMode = "strict"
-                )
-                repository.updateMonitoredApp(updated)
-            } else {
-                // 创建新的监控应用条目
-                val appInfoValue = _appInfo.value ?: return@launch
-                val newApp = MonitoredApp(
-                    packageName = packageName,
-                    appName = appInfoValue.appName,
-                    isEnabled = true,
-                    dailyLimitMinutes = null,
-                    limitMode = "strict"
-                )
-                repository.addMonitoredApp(newApp)
-            }
-        }
-    }
-
-    /**
-     * 检查当前是否为完全禁止模式
-     */
-    fun isCompletelyBlocked(): Boolean {
-        val app = _monitoredApp.value ?: return false
-        return app.dailyLimitMinutes == null && app.limitMode == "strict"
-    }
-
-    fun updateEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            _monitoredApp.value?.let { app ->
-                val updated = app.copy(isEnabled = enabled)
-                repository.updateMonitoredApp(updated)
-            }
-        }
-    }
-
-    /**
-     * 原子更新限制模式 - 一次性设置所有相关字段
-     * 避免多次独立更新导致的状态竞争问题
-     */
-    fun updateRestrictionMode(isEnabled: Boolean, limitMode: String, dailyLimitMinutes: Int?) {
-        viewModelScope.launch {
-            AppLog.d("AppDetailViewModel", "[updateRestrictionMode] Called with: isEnabled=$isEnabled, limitMode=$limitMode, dailyLimitMinutes=$dailyLimitMinutes")
-
-            val currentApp = _monitoredApp.value
-            if (currentApp != null) {
-                // 更新现有应用
-                AppLog.d("AppDetailViewModel", "[updateRestrictionMode] Updating existing app: ${currentApp.packageName}")
-                val updated = currentApp.copy(
-                    isEnabled = isEnabled,
-                    limitMode = limitMode,
-                    dailyLimitMinutes = dailyLimitMinutes
-                )
-                repository.updateMonitoredApp(updated)
-                AppLog.d("AppDetailViewModel", "[updateRestrictionMode] Update completed: ${updated.packageName}, isEnabled=${updated.isEnabled}, limitMode=${updated.limitMode}, dailyLimitMinutes=${updated.dailyLimitMinutes}")
-            } else {
-                // 创建新的监控应用条目
-                val appInfoValue = _appInfo.value ?: return@launch
-                AppLog.d("AppDetailViewModel", "[updateRestrictionMode] Creating new app: $packageName")
-                val newApp = MonitoredApp(
-                    packageName = packageName,
-                    appName = appInfoValue.appName,
-                    isEnabled = isEnabled,
-                    limitMode = limitMode,
-                    dailyLimitMinutes = dailyLimitMinutes
-                )
-                repository.addMonitoredApp(newApp)
-                AppLog.d("AppDetailViewModel", "[updateRestrictionMode] New app created: ${newApp.packageName}, isEnabled=${newApp.isEnabled}, limitMode=${newApp.limitMode}, dailyLimitMinutes=${newApp.dailyLimitMinutes}")
-            }
-        }
-    }
-
-    /**
-     * 更新视频应用模式
-     * 视频应用使用定时器主动触发弹窗检查，而非依赖 Activity 切换事件
-     */
-    fun updateVideoAppMode(isVideoApp: Boolean) {
-        viewModelScope.launch {
-            _monitoredApp.value?.let { app ->
-                val updated = app.copy(isVideoApp = isVideoApp)
-                repository.updateMonitoredApp(updated)
-            }
-        }
-    }
-
-    /**
-     * 更新应用单独冷却时间
-     * @param minutes 冷却时间（分钟），null 表示使用全局设置
-     */
-    fun updateCooldownMinutes(minutes: Int?) {
-        viewModelScope.launch {
-            _monitoredApp.value?.let { app ->
-                val updated = app.copy(cooldownMinutes = minutes)
-                repository.updateMonitoredApp(updated)
-            }
-        }
-    }
-
-    // Calculate weekly average usage
-    fun getWeeklyAverage(): Int {
-        val records = recentUsage.value
-        if (records.isEmpty()) return 0
-        return records.sumOf { it.usageMinutes } / records.size
+    fun updateRedirectApp(pkg: String?) = update { it.copy(redirectPackage = pkg) }
+    fun updateVideoAppMode(enabled: Boolean) = update { it.copy(isVideoApp = enabled) }
+    fun updateCooldownMinutes(minutes: Int?) = update { it.copy(cooldownMinutes = minutes) }
+    fun updateRestrictionMode(isEnabled: Boolean, limitMode: String, dailyLimitMinutes: Int?) = update {
+        it.copy(isEnabled = isEnabled, limitMode = limitMode, dailyLimitMinutes = dailyLimitMinutes)
     }
 
     class Factory(
         private val repository: SlowDownRepository,
-        private val context: Context,
+        private val context: Application,
         private val packageName: String
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -215,3 +110,6 @@ class AppDetailViewModel(
         }
     }
 }
+
+/** 最近七个自然日，未使用的天数也计入分母。 */
+internal fun sevenDayAverage(records: List<UsageRecord>): Int = records.sumOf { it.usageMinutes } / 7

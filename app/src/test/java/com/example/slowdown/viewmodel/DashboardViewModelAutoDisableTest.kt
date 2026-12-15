@@ -1,6 +1,7 @@
 package com.sharonZ.slowdown.viewmodel
 
-import android.content.Context
+import android.app.Application
+import com.sharonZ.slowdown.data.local.entity.MonitoredApp
 import com.sharonZ.slowdown.data.local.dao.SuccessRateStat
 import com.sharonZ.slowdown.data.repository.SlowDownRepository
 import com.sharonZ.slowdown.util.BackgroundStartStatus
@@ -16,12 +17,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 
@@ -38,7 +43,21 @@ class DashboardViewModelAutoDisableTest {
 
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var repository: SlowDownRepository
-    private val context: Context = mockk(relaxed = true)
+    private val context: Application = mockk(relaxed = true)
+
+    private suspend fun TestScope.collectUsage(
+        apps: List<MonitoredApp>,
+        records: Map<String, Int>
+    ): DashboardViewModel {
+        every { repository.monitoredApps } returns flowOf(apps)
+        every { repository.todayUsageByPackage() } returns flowOf(records)
+        every { MiuiHelper.backgroundStartStatus(any()) } returns BackgroundStartStatus.GRANTED
+
+        val viewModel = DashboardViewModel(repository, context)
+        backgroundScope.launch(UnconfinedTestDispatcher(testDispatcher.scheduler)) { viewModel.usage.collect {} }
+        advanceUntilIdle()
+        return viewModel
+    }
 
     @Before
     fun setup() {
@@ -60,7 +79,8 @@ class DashboardViewModelAutoDisableTest {
         every { repository.miuiLockAppConfirmed } returns MutableStateFlow(true)
         every { repository.getTodayCount() } returns flowOf(0)
         every { repository.getTodaySuccessRate() } returns flowOf(SuccessRateStat(0, 0))
-        every { repository.getWeeklyStats() } returns flowOf(emptyList())
+        every { repository.monitoredApps } returns flowOf(emptyList())
+        every { repository.todayUsageByPackage() } returns flowOf(emptyMap())
         every { repository.getTopApps() } returns flowOf(emptyList())
         every { repository.getTodayAverageDecisionTime() } returns flowOf(null)
         every { repository.getTodayInterventions() } returns flowOf(emptyList())
@@ -117,5 +137,23 @@ class DashboardViewModelAutoDisableTest {
         advanceUntilIdle()
 
         coVerify(atLeast = 1) { repository.setServiceEnabled(false) }
+    }
+
+    @Test
+    fun `usage with no records stays unknown instead of appearing as zero`() = runTest(testDispatcher) {
+        val app = MonitoredApp(packageName = "example.app", appName = "Example")
+
+        val viewModel = collectUsage(listOf(app), emptyMap())
+
+        assertEquals(DashboardUsage(appCount = 1, minutes = null), viewModel.usage.value)
+    }
+
+    @Test
+    fun `recorded zero usage remains a real zero`() = runTest(testDispatcher) {
+        val app = MonitoredApp(packageName = "example.app", appName = "Example")
+
+        val viewModel = collectUsage(listOf(app), mapOf(app.packageName to 0))
+
+        assertEquals(DashboardUsage(appCount = 1, minutes = 0), viewModel.usage.value)
     }
 }

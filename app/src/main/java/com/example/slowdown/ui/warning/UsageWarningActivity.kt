@@ -3,27 +3,31 @@ package com.sharonZ.slowdown.ui.warning
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import com.sharonZ.slowdown.util.AppLog
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
+import com.sharonZ.slowdown.ui.components.BreathingOrb
+import com.sharonZ.slowdown.ui.components.MindfulBreath
+import com.sharonZ.slowdown.ui.components.MindfulAtmosphere
+import com.sharonZ.slowdown.ui.components.rememberMindfulBreath
 import androidx.compose.ui.unit.sp
 import com.sharonZ.slowdown.R
 import com.sharonZ.slowdown.SlowDownApp
@@ -34,8 +38,7 @@ import com.sharonZ.slowdown.util.LocaleHelper
 import com.sharonZ.slowdown.util.PackageUtils
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.cos
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 使用时间警告 Activity
@@ -65,6 +68,7 @@ class UsageWarningActivity : ComponentActivity() {
 
     private var warningArgs by mutableStateOf<WarningArgs?>(null)
     private var shownAtMs: Long = 0
+    private val recordClaimed = AtomicBoolean(false)
 
     private fun parseArgs(intent: Intent): WarningArgs? {
         val warningTypeStr = intent.getStringExtra(EXTRA_WARNING_TYPE) ?: return null
@@ -92,7 +96,8 @@ class UsageWarningActivity : ComponentActivity() {
     private fun recordIntervention(userChoice: String) {
         val app = application as? SlowDownApp ?: return
         val args = warningArgs ?: return
-        val waitSeconds = ((System.currentTimeMillis() - shownAtMs) / 1000).toInt().coerceIn(0, 300)
+        if (!recordClaimed.compareAndSet(false, true)) return
+        val waitSeconds = ((SystemClock.elapsedRealtime() - shownAtMs) / 1000).toInt().coerceIn(0, 300)
         app.applicationScope.launch {
             if (!app.repository.serviceEnabled.first()) return@launch
             app.repository.recordIntervention(
@@ -128,6 +133,16 @@ class UsageWarningActivity : ComponentActivity() {
         enableEdgeToEdge()
         AppLog.d(TAG, "[UsageWarning] onCreate called")
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (warningArgs?.warningType == UsageWarningType.LIMIT_REACHED_STRICT) {
+                    recordIntervention("cancelled")
+                    PackageUtils.goHome(this@UsageWarningActivity)
+                }
+                finish()
+            }
+        })
+
         // 锁屏之上显示并点亮屏幕（FSI 回退场景）。
         // 不再使用 FLAG_DISMISS_KEYGUARD（Bug #5）：警告界面没有任何理由解除用户的锁屏
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -140,7 +155,7 @@ class UsageWarningActivity : ComponentActivity() {
             return
         }
         warningArgs = args
-        shownAtMs = System.currentTimeMillis()
+        shownAtMs = SystemClock.elapsedRealtime()
 
         AppLog.d(TAG, "[UsageWarning] warningType=${args.warningType}, packageName=${args.packageName}, " +
                 "appName=${args.appName}, used=${args.usedMinutes}, limit=${args.limitMinutes}")
@@ -192,18 +207,10 @@ class UsageWarningActivity : ComponentActivity() {
 
         val args = parseArgs(intent) ?: return
         warningArgs = args
-        shownAtMs = System.currentTimeMillis()
+        shownAtMs = SystemClock.elapsedRealtime()
+        recordClaimed.set(false)
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        // 对于强制模式，返回键应该返回桌面，而不是返回目标应用
-        if (warningArgs?.warningType == UsageWarningType.LIMIT_REACHED_STRICT) {
-            recordIntervention("cancelled")
-            PackageUtils.goHome(this)
-        }
-        super.onBackPressed()
-    }
 }
 
 /**
@@ -221,87 +228,40 @@ private fun UsageWarningScreen(
     onRedirect: (String) -> Unit,
     onGoHome: () -> Unit
 ) {
-    // 缓慢呼吸动画
-    val infiniteTransition = rememberInfiniteTransition(label = "gentle_breath")
-    val breathScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(6000, easing = EaseInOutSine),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breathScale"
-    )
-
-    // 根据警告类型选择背景渐变色
-    val backgroundGradient = when (warningType) {
-        UsageWarningType.SOFT_REMINDER -> Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF2A3640),  // 深蓝灰
-                Color(0xFF3A4856),
-                Color(0xFF4A5A6A)
-            )
-        )
-        UsageWarningType.LIMIT_REACHED_SOFT -> Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF362A20),  // 暖褐色
-                Color(0xFF483C30),
-                Color(0xFF5A4E40)
-            )
-        )
-        UsageWarningType.LIMIT_REACHED_STRICT -> Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF2A2030),  // 深紫红
-                Color(0xFF3A2A40),
-                Color(0xFF4A3650)
-            )
-        )
+    val breath = rememberMindfulBreath()
+    val accent = when (warningType) {
+        UsageWarningType.SOFT_REMINDER -> Mint
+        UsageWarningType.LIMIT_REACHED_SOFT -> Sunlight
+        UsageWarningType.LIMIT_REACHED_STRICT -> Mist
     }
 
-    val fallbackColor = when (warningType) {
-        UsageWarningType.SOFT_REMINDER -> Color(0xFF2A3640)
-        UsageWarningType.LIMIT_REACHED_SOFT -> Color(0xFF362A20)
-        UsageWarningType.LIMIT_REACHED_STRICT -> Color(0xFF2A2030)
-    }
+    Box(Modifier.fillMaxSize()) {
+        MindfulAtmosphere(breathScale = breath.scale, accent = accent)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(fallbackColor)
-            .background(backgroundGradient),
-        contentAlignment = Alignment.Center
-    ) {
-        // 背景装饰圆
-        WarningBackgroundDecorations(breathScale, warningType)
-
-        when (warningType) {
-            UsageWarningType.SOFT_REMINDER -> {
-                UsageWarning80PercentContent(
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            when (warningType) {
+                UsageWarningType.SOFT_REMINDER -> UsageWarning80PercentContent(
                     appName = appName,
                     usedMinutes = usedMinutes,
                     limitMinutes = limitMinutes,
-                    breathScale = breathScale,
+                    breath = breath,
                     onContinue = onContinue,
                     onExit = onExit
                 )
-            }
-            UsageWarningType.LIMIT_REACHED_SOFT -> {
-                LimitReachedSoftContent(
+                UsageWarningType.LIMIT_REACHED_SOFT -> LimitReachedSoftContent(
                     appName = appName,
                     usedMinutes = usedMinutes,
-                    breathScale = breathScale,
+                    breath = breath,
                     redirectPackage = redirectPackage,
                     onRedirect = onRedirect,
                     onContinue = onContinue,
                     onExit = onExit
                 )
-            }
-            UsageWarningType.LIMIT_REACHED_STRICT -> {
-                LimitReachedStrictContent(
+                UsageWarningType.LIMIT_REACHED_STRICT -> LimitReachedStrictContent(
                     appName = appName,
                     usedMinutes = usedMinutes,
                     limitMinutes = limitMinutes,
-                    breathScale = breathScale,
+                    breath = breath,
                     redirectPackage = redirectPackage,
                     onRedirect = onRedirect,
                     onGoHome = onGoHome
@@ -311,39 +271,32 @@ private fun UsageWarningScreen(
     }
 }
 
-/**
- * 背景装饰动画圆
- */
 @Composable
-private fun WarningBackgroundDecorations(breathScale: Float, warningType: UsageWarningType) {
-    val decorColor = when (warningType) {
-        UsageWarningType.SOFT_REMINDER -> Color(0xFF5A9AAA)       // 青色
-        UsageWarningType.LIMIT_REACHED_SOFT -> Color(0xFFD4A574)  // 暖橙
-        UsageWarningType.LIMIT_REACHED_STRICT -> Color(0xFFA07898) // 紫红
-    }
-
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val center = Offset(size.width / 2, size.height * 0.35f)
-
-        // 外层大圆
-        drawCircle(
-            color = decorColor.copy(alpha = 0.06f),
-            radius = 200.dp.toPx() * breathScale,
-            center = center
-        )
-
-        // 中层圆
-        drawCircle(
-            color = decorColor.copy(alpha = 0.04f),
-            radius = 150.dp.toPx() * breathScale,
-            center = center
-        )
-
-        // 内层圆
-        drawCircle(
-            color = decorColor.copy(alpha = 0.03f),
-            radius = 100.dp.toPx() * breathScale,
-            center = center
+private fun WarningBreathCue(breath: MindfulBreath, accent: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        BreathingOrb(
+            size = 300.dp,
+            breathScale = breath.scale,
+            accent = accent
+        ) {
+            Text(
+                text = stringResource(
+                    when (breath.inhaling) {
+                        true -> R.string.mindful_breathe_in
+                        false -> R.string.mindful_breathe_out
+                        null -> R.string.overlay_deep_breath
+                    }
+                ),
+                color = Mist,
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center
+            )
+        }
+        Text(
+            text = stringResource(R.string.warning_breath_cue),
+            color = Mist.copy(alpha = 0.82f),
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -356,7 +309,7 @@ private fun UsageWarning80PercentContent(
     appName: String,
     usedMinutes: Int,
     limitMinutes: Int,
-    breathScale: Float,
+    breath: MindfulBreath,
     onContinue: () -> Unit,
     onExit: () -> Unit
 ) {
@@ -364,12 +317,17 @@ private fun UsageWarning80PercentContent(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(32.dp)
+        modifier = Modifier
+            .widthIn(max = SlowDownDesign.readingWidth)
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 16.dp)
     ) {
         // 顶部提示语
         Text(
             text = stringResource(R.string.warning_gentle_reminder),
-            color = Color.White.copy(alpha = 0.5f),
+            color = Color.White.copy(alpha = 0.75f),
             style = MaterialTheme.typography.titleMedium,
             letterSpacing = 4.sp
         )
@@ -390,16 +348,18 @@ private fun UsageWarning80PercentContent(
         // 副文案
         Text(
             text = stringResource(R.string.warning_used_minutes, usedMinutes),
-            color = Color.White.copy(alpha = 0.6f),
+            color = Color.White.copy(alpha = 0.75f),
             style = MaterialTheme.typography.bodyMedium
         )
 
-        Spacer(modifier = Modifier.height(56.dp))
+        Spacer(modifier = Modifier.height(18.dp))
+        WarningBreathCue(breath, Mint)
+        Spacer(modifier = Modifier.height(20.dp))
 
         // 鼓励文案
         Text(
             text = stringResource(R.string.warning_good_time_pause),
-            color = Color(0xFF7ECEC4).copy(alpha = 0.8f),
+            color = Mist,
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center
         )
@@ -411,9 +371,9 @@ private fun UsageWarning80PercentContent(
             onClick = onExit,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp),
+                .heightIn(min = 56.dp),
             shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Sage500)
+            colors = ButtonDefaults.buttonColors(containerColor = Sage500, contentColor = DeepPine)
         ) {
             Text(
                 text = stringResource(R.string.warning_take_a_rest),
@@ -429,11 +389,11 @@ private fun UsageWarning80PercentContent(
             onClick = onContinue,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .heightIn(min = 48.dp)
         ) {
             Text(
                 text = stringResource(R.string.warning_continue_aware),
-                color = Color.White.copy(alpha = 0.5f),
+                color = Color.White.copy(alpha = 0.75f),
                 style = MaterialTheme.typography.bodyMedium
             )
         }
@@ -447,7 +407,7 @@ private fun UsageWarning80PercentContent(
 private fun LimitReachedSoftContent(
     appName: String,
     usedMinutes: Int,
-    breathScale: Float,
+    breath: MindfulBreath,
     redirectPackage: String?,
     onRedirect: (String) -> Unit,
     onContinue: () -> Unit,
@@ -455,12 +415,17 @@ private fun LimitReachedSoftContent(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(32.dp)
+        modifier = Modifier
+            .widthIn(max = SlowDownDesign.readingWidth)
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 16.dp)
     ) {
         // 顶部提示语
         Text(
             text = stringResource(R.string.warning_soft_reminder),
-            color = Color(0xFFE8C89C).copy(alpha = 0.7f),
+            color = Sunlight,
             style = MaterialTheme.typography.titleMedium,
             letterSpacing = 4.sp
         )
@@ -481,16 +446,18 @@ private fun LimitReachedSoftContent(
         // 使用时间
         Text(
             text = stringResource(R.string.warning_used_minutes, usedMinutes),
-            color = Color.White.copy(alpha = 0.6f),
+            color = Color.White.copy(alpha = 0.75f),
             style = MaterialTheme.typography.bodyMedium
         )
 
-        Spacer(modifier = Modifier.height(56.dp))
+        Spacer(modifier = Modifier.height(18.dp))
+        WarningBreathCue(breath, Sunlight)
+        Spacer(modifier = Modifier.height(20.dp))
 
         // 鼓励文案
         Text(
             text = stringResource(R.string.warning_do_something_else),
-            color = Color(0xFFE8C89C).copy(alpha = 0.7f),
+            color = Sunlight,
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
             lineHeight = 28.sp
@@ -504,9 +471,9 @@ private fun LimitReachedSoftContent(
                 onClick = { onRedirect(redirectPackage) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp),
+                    .heightIn(min = 56.dp),
                 shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Sage500)
+                colors = ButtonDefaults.buttonColors(containerColor = Sage500, contentColor = DeepPine)
             ) {
                 Text(
                     text = stringResource(R.string.warning_go_do_other),
@@ -523,7 +490,7 @@ private fun LimitReachedSoftContent(
             onClick = onExit,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp),
+                .heightIn(min = 56.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
         ) {
@@ -540,11 +507,11 @@ private fun LimitReachedSoftContent(
             onClick = onContinue,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .heightIn(min = 48.dp)
         ) {
             Text(
                 text = stringResource(R.string.warning_use_more),
-                color = Color.White.copy(alpha = 0.4f),
+                color = Color.White.copy(alpha = 0.75f),
                 style = MaterialTheme.typography.bodyMedium
             )
         }
@@ -560,7 +527,7 @@ private fun LimitReachedStrictContent(
     appName: String,
     usedMinutes: Int,
     limitMinutes: Int,
-    breathScale: Float,
+    breath: MindfulBreath,
     redirectPackage: String?,
     onRedirect: (String) -> Unit,
     onGoHome: () -> Unit
@@ -570,12 +537,17 @@ private fun LimitReachedStrictContent(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(32.dp)
+        modifier = Modifier
+            .widthIn(max = SlowDownDesign.readingWidth)
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 16.dp)
     ) {
         // 顶部提示语
         Text(
             text = stringResource(if (isNoLimitMode) R.string.warning_focus_guard else R.string.warning_today_stop),
-            color = Color(0xFFD4A0C0).copy(alpha = 0.7f),
+            color = Mist,
             style = MaterialTheme.typography.titleMedium,
             letterSpacing = 4.sp
         )
@@ -602,16 +574,18 @@ private fun LimitReachedStrictContent(
                 stringResource(R.string.warning_app_not_available)
             else
                 stringResource(R.string.warning_used_minutes, usedMinutes),
-            color = Color.White.copy(alpha = 0.6f),
+            color = Color.White.copy(alpha = 0.75f),
             style = MaterialTheme.typography.bodyMedium
         )
 
-        Spacer(modifier = Modifier.height(56.dp))
+        Spacer(modifier = Modifier.height(18.dp))
+        WarningBreathCue(breath, Mist)
+        Spacer(modifier = Modifier.height(20.dp))
 
         // 鼓励文案
         Text(
             text = stringResource(if (isNoLimitMode) R.string.warning_give_space else R.string.warning_tomorrow_new_day),
-            color = Color(0xFFD4A0C0).copy(alpha = 0.7f),
+            color = Mist,
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
             lineHeight = 28.sp
@@ -625,9 +599,9 @@ private fun LimitReachedStrictContent(
                 onClick = { onRedirect(redirectPackage) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp),
+                    .heightIn(min = 56.dp),
                 shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Sage500)
+                colors = ButtonDefaults.buttonColors(containerColor = Sage500, contentColor = DeepPine)
             ) {
                 Text(
                     text = stringResource(R.string.warning_go_do_other),
@@ -644,7 +618,7 @@ private fun LimitReachedStrictContent(
             onClick = onGoHome,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp),
+                .heightIn(min = 56.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
         ) {
@@ -656,9 +630,4 @@ private fun LimitReachedStrictContent(
 
         // 没有继续使用选项
     }
-}
-
-// 缓动函数
-private val EaseInOutSine: Easing = Easing { fraction ->
-    (-(cos(PI * fraction) - 1) / 2).toFloat()
 }

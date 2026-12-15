@@ -1,9 +1,6 @@
 # SlowDown 问题排查指南
 
-> **v1.2.0 重要说明**：2026-06 的安全与正确性大修（详见 [CHANGELOG](../CHANGELOG.md)）重构了时长统计架构——
-> 本文档"已修复的 Bug"章节中涉及**实时追踪 / 缓冲区**的条目（如 Bug 11）描述的机制已整体移除，
-> 仅作历史档案保留。当前架构见 [architecture.md](./architecture.md)。
-> 另注意：v1.2.0 起 release 构建不输出 debug 日志，排查问题请使用 debug 构建（`./gradlew assembleDebug`）。
+> **当前版本：v1.3.0**。本文“已修复的 Bug”章节是带日期的历史记录，其中的旧 `rootInActiveWindow` 检查、内存 `CooldownGate` 和实时计时缓冲已移除；不要把旧代码示例当作当前实现。当前机制见 [architecture.md](./architecture.md)。Release 构建会裁剪 debug 日志，线上问题请使用 `./gradlew assembleDebug` 复现。
 
 ## 目录
 
@@ -11,7 +8,7 @@
 - [调试技巧](#调试技巧)
 - [已修复的 Bug](#已修复的-bug)
 - [MIUI 兼容性处理](#miui-兼容性处理)
-- [rootInActiveWindow 特殊行为](#rootinactivewindow-特殊行为)
+- [rootInActiveWindow 历史说明](#rootinactivewindow-历史说明)
 
 ---
 
@@ -21,17 +18,11 @@
 
 #### Q1: 为什么冷却时间到了弹窗没有立即出现？
 
-弹窗采用**被动触发机制**，依赖 AccessibilityEvent 事件。只有当用户在应用内产生操作（滑动、点击、页面跳转）时才会触发检查。如果用户只是静静观看内容，不会触发新的弹窗。
-
-**例外**：视频应用模式会每 30 秒主动检查一次。
+服务在窗口状态事件到达时检查监控应用；切换进入应用会立即同步一次 UsageStats 并复查阈值。之后的普通呼吸提醒受冷却时间限制，不保证在冷却结束的精确瞬间出现。视频应用模式另有每 30 秒主动检查。系统或厂商未发出窗口事件时，提醒也会延后。
 
 #### Q2: cooldown 时间是精确的吗？
 
-cooldown 是**最小间隔**而非精确间隔。例如设置 5 分钟 cooldown：
-- 用户 0:00 触发弹窗
-- 用户在应用内静止观看 10 分钟
-- 用户 10:00 产生操作 → 此时触发下一次弹窗
-- 实际间隔是 10 分钟，而非 5 分钟
+cooldown 是**最小间隔**而非准时通知。例如 5 分钟冷却期结束时，如果服务没有收到新的窗口状态事件，也没有运行短视频轮询，就要等到下一次检查才会提醒。实际间隔因此可能长于 5 分钟。闸门状态写入 Room，服务进程重建后仍生效。
 
 #### Q3: 为什么刷短视频时弹窗不触发？
 
@@ -50,7 +41,7 @@ cooldown 是**最小间隔**而非精确间隔。例如设置 5 分钟 cooldown�
 
 #### Q5: 严格模式下为什么每次打开都弹窗？
 
-严格模式（LIMIT_REACHED_STRICT）和完全禁止模式**不受 cooldown 限制**，每次打开都会显示阻止界面。这是预期行为。
+严格模式和完全禁止模式不使用普通冷却间隔，但有 10 秒重触发闸门以避免事件风暴连弹；闸门通过 Room 持久化。
 
 ### 服务相关
 
@@ -323,11 +314,11 @@ override fun onServiceConnected() {
 
 ---
 
-## rootInActiveWindow 特殊行为
+## rootInActiveWindow 历史说明
 
 ### 背景
 
-`rootInActiveWindow` 是 AccessibilityService 获取当前前台应用的标准方法，但某些情况会返回 `null`。
+旧版本曾用 `rootInActiveWindow` 判断前台页面，特殊窗口会返回 `null`，因此留下了下方的历史问题记录。当前版本不读取无障碍窗口树：只使用 `TYPE_WINDOW_STATE_CHANGED` 事件提供的包名识别前台应用。下方代码路径表和 Bug 3–6 都是历史方案，不代表当前实现。
 
 ### 返回值场景
 
@@ -484,4 +475,4 @@ suspend fun syncUsageStats() {
 
 ---
 
-*最后更新：2026-06-11*
+*最后更新：2026-12-15*

@@ -21,12 +21,7 @@ import com.sharonZ.slowdown.ui.onboarding.OnboardingScreen
 import com.sharonZ.slowdown.ui.theme.SlowDownTheme
 import com.sharonZ.slowdown.util.LocaleHelper
 import com.sharonZ.slowdown.viewmodel.OnboardingViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
 
@@ -36,19 +31,9 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // attachBaseContext 是同步回调，locale 必须立即确定。
-        // 热启动直接用 cachedLanguage（<1ms）；冷启动缓存可能尚未加载，
-        // 给 DataStore 最多 200ms（原来是 1000ms 的主线程阻塞），超时回退缓存值
+        // attachBaseContext 必须同步返回。DataStore 冷启动读取在 onCreate 中异步完成。
         val app = newBase.applicationContext as? SlowDownApp
-        val language = if (app != null) {
-            runBlocking {
-                withTimeoutOrNull(200L) {
-                    app.userPreferences.appLanguage.first()
-                } ?: app.cachedLanguage
-            }
-        } else {
-            "en"
-        }
+        val language = app?.cachedLanguage ?: "en"
 
         val localizedContext = LocaleHelper.setLocale(newBase, language)
         super.attachBaseContext(localizedContext)
@@ -61,33 +46,25 @@ class MainActivity : ComponentActivity() {
         val app = application as SlowDownApp
         val repository = app.repository
 
+        // 比较 Activity 实际语言，应用缓存可能已经先于这里更新。
+        lifecycleScope.launch {
+            app.userPreferences.appLanguage.collect { language ->
+                if (LocaleHelper.getCurrentLanguage(this@MainActivity) != language && !isFinishing) {
+                    app.updateCachedLanguage(language)
+                    recreate()
+                }
+            }
+        }
+
         setContent {
             SlowDownTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    // Use state to handle async loading
-                    var isLoading by remember { mutableStateOf(true) }
-                    var showOnboarding by remember { mutableStateOf(false) }
-
-                    // Load onboarding state asynchronously to avoid blocking main thread
-                    LaunchedEffect(Unit) {
-                        val onboardingCompleted = withContext(Dispatchers.IO) {
-                            try {
-                                withTimeoutOrNull(2000L) {  // 2 second timeout
-                                    app.userPreferences.onboardingCompleted.first()
-                                } ?: false  // Default to showing onboarding if timeout
-                            } catch (e: Exception) {
-                                false  // Show onboarding on error
-                            }
-                        }
-                        showOnboarding = !onboardingCompleted
-                        isLoading = false
-                    }
-
-                    when {
-                        isLoading -> {
+                    val completed by app.userPreferences.onboardingCompleted.collectAsState(initial = null)
+                    when (completed) {
+                        null -> {
                             // Show loading indicator while checking preferences
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -96,15 +73,15 @@ class MainActivity : ComponentActivity() {
                                 CircularProgressIndicator()
                             }
                         }
-                        showOnboarding -> {
+                        false -> {
                             val onboardingViewModel: OnboardingViewModel = viewModel(
                                 // ViewModel 比 Activity 活得久（语言切换会 recreate()），
                                 // 必须持 applicationContext，否则每次重建泄漏一个 Activity（Bug #6）
-                                factory = OnboardingViewModel.Factory(repository, applicationContext)
+                                factory = OnboardingViewModel.Factory(repository, app)
                             )
                             OnboardingScreen(
                                 viewModel = onboardingViewModel,
-                                onComplete = { showOnboarding = false }
+                                onComplete = {}
                             )
                         }
                         else -> {
@@ -112,7 +89,7 @@ class MainActivity : ComponentActivity() {
                             SlowDownNavGraph(
                                 navController = navController,
                                 repository = repository,
-                                context = applicationContext
+                                application = app
                             )
                         }
                     }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -12,33 +13,32 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import android.app.Activity
 import com.sharonZ.slowdown.R
 import com.sharonZ.slowdown.ui.components.*
 import com.sharonZ.slowdown.viewmodel.SettingsViewModel
-import kotlinx.coroutines.delay
 
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    onNavigateBack: () -> Unit,
     onNavigateToAbout: () -> Unit
 ) {
     val defaultCountdown by viewModel.defaultCountdown.collectAsState()
     val cooldownMinutes by viewModel.cooldownMinutes.collectAsState()
     val permissionState by viewModel.permissionState.collectAsState()
+    val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
     val currentLanguage by viewModel.currentLanguage.collectAsState()
     val customReminderTexts by viewModel.customReminderTexts.collectAsState()
 
@@ -59,12 +59,11 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
+        item { PageTitle(stringResource(R.string.nav_settings)) }
+
         // 权限状态横幅
         item {
-            PermissionStatusBanner(
-                allGranted = allRequiredGranted,
-                onClick = { /* 滚动到权限部分 */ }
-            )
+            PermissionStatusBanner(allGranted = allRequiredGranted)
         }
 
         // ========== 必要权限区块 ==========
@@ -131,6 +130,16 @@ fun SettingsScreen(
                 title = stringResource(R.string.recommended_permissions),
                 subtitle = stringResource(R.string.recommended_permissions_subtitle),
                 paddingTop = 8.dp
+            )
+        }
+
+        item {
+            PermissionItem(
+                title = stringResource(R.string.notification_permission),
+                subtitle = stringResource(R.string.notification_permission_subtitle),
+                icon = Icons.Outlined.Notifications,
+                isEnabled = notificationsEnabled,
+                onClick = { viewModel.openNotificationSettings() }
             )
         }
 
@@ -240,14 +249,13 @@ fun SettingsScreen(
             AboutSettingItem(onClick = onNavigateToAbout)
         }
 
-        item { Spacer(modifier = Modifier.height(80.dp)) }
+        item { Spacer(modifier = Modifier.height(24.dp)) }
     }
 }
 
 @Composable
 private fun PermissionStatusBanner(
-    allGranted: Boolean,
-    onClick: () -> Unit
+    allGranted: Boolean
 ) {
     val backgroundColor = if (allGranted)
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -263,7 +271,6 @@ private fun PermissionStatusBanner(
         modifier = Modifier
             .fillMaxWidth()
             .background(backgroundColor)
-            .clickable(onClick = onClick)
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -529,7 +536,7 @@ private fun MiuiManualItem(
                 onClick = onConfirm,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text(stringResource(R.string.confirmed), style = MaterialTheme.typography.labelMedium)
+                Text(stringResource(R.string.confirm), style = MaterialTheme.typography.labelMedium)
             }
         } else {
             TextButton(
@@ -578,6 +585,7 @@ private fun SliderSettingItem(
     unit: String,
     onValueChange: (Int) -> Unit
 ) {
+    var sliderValue by remember(value) { mutableFloatStateOf(value.toFloat()) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -603,7 +611,7 @@ private fun SliderSettingItem(
             }
 
             Text(
-                text = "$value $unit",
+                text = "${sliderValue.toInt()} $unit",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.primary
@@ -611,8 +619,9 @@ private fun SliderSettingItem(
         }
 
         Slider(
-            value = value.toFloat(),
-            onValueChange = { onValueChange(it.toInt()) },
+            value = sliderValue,
+            onValueChange = { sliderValue = it },
+            onValueChangeFinished = { onValueChange(sliderValue.toInt()) },
             valueRange = valueRange,
             steps = (valueRange.endInclusive - valueRange.start).toInt() - 1,
             modifier = Modifier
@@ -631,32 +640,12 @@ private fun LanguageSettingItem(
     currentLanguage: String,
     onToggle: () -> Unit
 ) {
-    val context = LocalContext.current
-    val activity = context as? Activity
-
-    // 使用 userTriggeredChange 标志来区分用户主动切换和 DataStore 初始加载
-    // 只有用户主动点击切换时才 recreate，避免初始加载时的竞态条件
-    var userTriggeredChange by remember { mutableStateOf(false) }
-    var lastKnownLanguage by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(currentLanguage) {
-        if (lastKnownLanguage != null && lastKnownLanguage != currentLanguage && userTriggeredChange) {
-            // 用户主动切换语言，延迟后 recreate
-            delay(150)  // 稍微增加延迟确保 DataStore 写入完成
-            userTriggeredChange = false  // 重置标志
-            activity?.recreate()
-        }
-        lastKnownLanguage = currentLanguage
-    }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
-            .clickable(onClick = {
-                userTriggeredChange = true  // 标记为用户主动切换
-                onToggle()
-            })
+            .toggleable(value = currentLanguage == "zh", role = Role.Switch,
+                onValueChange = { onToggle() })
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -681,10 +670,7 @@ private fun LanguageSettingItem(
 
         Switch(
             checked = currentLanguage == "zh",
-            onCheckedChange = {
-                userTriggeredChange = true  // 标记为用户主动切换
-                onToggle()
-            }
+            onCheckedChange = null
         )
     }
 }

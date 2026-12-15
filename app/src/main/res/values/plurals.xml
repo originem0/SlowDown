@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="tracked_count">
+        <item quantity="one">%d app monitored</item>
+        <item quantity="other">%d apps monitored</item>
+    </plurals>
+    <plurals name="minutes_format">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <plurals name="gentle_reminder_with_limit">
+        <item quantity="one">A gentle reminder after %d minute per day; you can continue.</item>
+        <item quantity="other">A gentle reminder after %d minutes per day; you can continue.</item>
+    </plurals>
+    <plurals name="strict_limit_with_limit">
+        <item quantity="one">Blocked after %d minute per day</item>
+        <item quantity="other">Blocked after %d minutes per day</item>
+    </plurals>
+    <plurals name="period_count">
+        <item quantity="one">%d time</item>
+        <item quantity="other">%d times</item>
+    </plurals>
+    <plurals name="awareness_chose_leave">
+        <item quantity="one">You waited %2$d second before %1$s and chose to leave</item>
+        <item quantity="other">You waited %2$d seconds before %1$s and chose to leave</item>
+    </plurals>
+    <plurals name="awareness_continued_after_breath">
+        <item quantity="one">You waited %2$d second before %1$s and chose to continue</item>
+        <item quantity="other">You waited %2$d seconds before %1$s and chose to continue</item>
+    </plurals>
+    <plurals name="awareness_chose_redirect">
+        <item quantity="one">After waiting %2$d second, you chose an alternative to %1$s</item>
+        <item quantity="other">After waiting %2$d seconds, you chose an alternative to %1$s</item>
+    </plurals>
+    <plurals name="awareness_paused_before">
+        <item quantity="one">You paused for %2$d second before %1$s</item>
+        <item quantity="other">You paused for %2$d seconds before %1$s</item>
+    </plurals>
+</resources>

@@ -3,6 +3,7 @@ package com.sharonZ.slowdown.util
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ApplicationInfo
 import android.graphics.drawable.Drawable
 
 data class AppInfo(
@@ -35,10 +36,11 @@ object PackageUtils {
             .map { it.activityInfo.packageName }
             .distinct()
             .filter { it != context.packageName }
-            .filter { !SYSTEM_PACKAGES.contains(it) }
             .mapNotNull { packageName ->
                 try {
                     val appInfo = pm.getApplicationInfo(packageName, 0)
+                    if ((appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return@mapNotNull null
+                    if (SYSTEM_PACKAGES.contains(packageName)) return@mapNotNull null
                     AppInfo(
                         packageName = packageName,
                         appName = pm.getApplicationLabel(appInfo).toString(),

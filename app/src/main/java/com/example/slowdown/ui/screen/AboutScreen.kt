@@ -2,7 +2,6 @@ package com.sharonZ.slowdown.ui.screen
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.core.net.toUri
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -124,7 +124,7 @@ fun AboutScreen(
                     subtitle = stringResource(R.string.about_email),
                     onClick = {
                         val intent = Intent(Intent.ACTION_SENDTO).apply {
-                            data = Uri.parse("mailto:${context.getString(R.string.about_email)}")
+                            data = "mailto:${context.getString(R.string.about_email)}".toUri()
                             putExtra(Intent.EXTRA_SUBJECT, "[SlowDown] Feedback")
                         }
                         context.startActivity(Intent.createChooser(intent, context.getString(R.string.about_send_email)))
@@ -138,7 +138,7 @@ fun AboutScreen(
                     title = stringResource(R.string.about_github),
                     subtitle = stringResource(R.string.about_github_url),
                     onClick = {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(context.getString(R.string.about_github_url)))
+                        val intent = Intent(Intent.ACTION_VIEW, context.getString(R.string.about_github_url).toUri())
                         context.startActivity(intent)
                     }
                 )
@@ -159,11 +159,11 @@ fun AboutScreen(
                     onClick = {
                         // Try to open app store (Google Play or other)
                         try {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${context.packageName}"))
+                            val intent = Intent(Intent.ACTION_VIEW, "market://details?id=${context.packageName}".toUri())
                             context.startActivity(intent)
                         } catch (e: Exception) {
                             // Fallback to browser
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=${context.packageName}"))
+                            val intent = Intent(Intent.ACTION_VIEW, "https://play.google.com/store/apps/details?id=${context.packageName}".toUri())
                             context.startActivity(intent)
                         }
                     }
@@ -198,9 +198,7 @@ fun AboutScreen(
                     icon = Icons.Outlined.PrivacyTip,
                     title = stringResource(R.string.about_privacy),
                     subtitle = stringResource(R.string.about_privacy_subtitle),
-                    onClick = {
-                        // TODO: Add privacy policy URL
-                    }
+                    onClick = null
                 )
             }
 
@@ -209,9 +207,7 @@ fun AboutScreen(
                     icon = Icons.Outlined.Description,
                     title = stringResource(R.string.about_terms),
                     subtitle = stringResource(R.string.about_terms_subtitle),
-                    onClick = {
-                        // TODO: Add terms URL
-                    }
+                    onClick = null
                 )
             }
 
@@ -220,9 +216,7 @@ fun AboutScreen(
                     icon = Icons.Outlined.Source,
                     title = stringResource(R.string.about_licenses),
                     subtitle = stringResource(R.string.about_licenses_subtitle),
-                    onClick = {
-                        // TODO: Add licenses screen
-                    }
+                    onClick = null
                 )
 
                 Spacer(modifier = Modifier.height(32.dp))

@@ -17,7 +17,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sharonZ.slowdown.ui.components.*
-import com.sharonZ.slowdown.ui.theme.ChartColors
+import com.sharonZ.slowdown.ui.theme.chartColors
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sharonZ.slowdown.viewmodel.AppUsageData
 import com.sharonZ.slowdown.viewmodel.DayUsageData
 import com.sharonZ.slowdown.viewmodel.MonthComparisonData
@@ -29,17 +30,17 @@ import com.sharonZ.slowdown.R
 
 @Composable
 fun StatisticsScreen(
-    viewModel: StatisticsViewModel
+    viewModel: StatisticsViewModel,
+    onManageApps: () -> Unit
 ) {
-    val isLoading by viewModel.isLoading.collectAsState()
-    val selectedDate by viewModel.selectedDate.collectAsState()
-    val formattedDate by viewModel.formattedDate.collectAsState()
-    val todayTotalMinutes by viewModel.todayTotalMinutes.collectAsState()
-    val yesterdayTotalMinutes by viewModel.yesterdayTotalMinutes.collectAsState()
-    val todayUsageByApp by viewModel.todayUsageByApp.collectAsState()
-    val weeklyUsage by viewModel.weeklyUsage.collectAsState()
-    val monthTotalMinutes by viewModel.monthTotalMinutes.collectAsState()
-    val monthComparison by viewModel.monthComparison.collectAsState()
+    val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+    val formattedDate by viewModel.formattedDate.collectAsStateWithLifecycle()
+    val todayTotalMinutes by viewModel.todayTotalMinutes.collectAsStateWithLifecycle()
+    val yesterdayTotalMinutes by viewModel.yesterdayTotalMinutes.collectAsStateWithLifecycle()
+    val todayUsageByApp by viewModel.todayUsageByApp.collectAsStateWithLifecycle()
+    val weeklyUsage by viewModel.weeklyUsage.collectAsStateWithLifecycle()
+    val monthTotalMinutes by viewModel.monthTotalMinutes.collectAsStateWithLifecycle()
+    val monthComparison by viewModel.monthComparison.collectAsStateWithLifecycle()
 
     if (isLoading) {
         Box(
@@ -57,8 +58,11 @@ fun StatisticsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface) // Unified flat background
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(bottom = 24.dp)
     ) {
+        item { PageTitle(stringResource(R.string.nav_statistics)) }
+
         // 日期选择器
         item {
             DateSelector(
@@ -89,7 +93,9 @@ fun StatisticsScreen(
         if (todayUsageByApp.isEmpty()) {
             item {
                 EmptyState(
-                    message = stringResource(R.string.no_usage_today),
+                    message = stringResource(R.string.no_usage_date),
+                    action = stringResource(R.string.view_all_apps),
+                    onClick = onManageApps,
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surface)
@@ -131,14 +137,14 @@ fun StatisticsScreen(
         }
 
         // 底部留白
-        item { Spacer(modifier = Modifier.height(80.dp)) }
+        item { Spacer(modifier = Modifier.height(8.dp)) }
     }
 }
 
 @Composable
 private fun TodayCircularSection(
-    totalMinutes: Int,
-    yesterdayMinutes: Int,
+    totalMinutes: Int?,
+    yesterdayMinutes: Int?,
     appUsages: List<AppUsageData>,
     formatDuration: (Int) -> String
 ) {
@@ -150,9 +156,9 @@ private fun TodayCircularSection(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // 计算与昨天的对比
-        val diff = totalMinutes - yesterdayMinutes
-        val isIncrease = diff > 0
-        val comparisonText = if (diff != 0) {
+        val diff = if (totalMinutes != null && yesterdayMinutes != null) totalMinutes - yesterdayMinutes else null
+        val isIncrease = diff != null && diff > 0
+        val comparisonText = if (diff != null && diff != 0) {
             if (isIncrease) {
                 stringResource(R.string.compared_to_yesterday_more, formatDuration(abs(diff)))
             } else {
@@ -161,12 +167,13 @@ private fun TodayCircularSection(
         } else null
 
         // 创建图表段
-        val segments = remember(appUsages, totalMinutes) {
-            if (totalMinutes > 0) {
+        val palette = chartColors()
+        val segments = remember(appUsages, totalMinutes, palette) {
+            if (totalMinutes != null && totalMinutes > 0) {
                 appUsages.mapIndexed { index, app ->
                     ChartSegment(
                         value = app.usageMinutes.toFloat() / totalMinutes,
-                        color = ChartColors[index % ChartColors.size],
+                        color = palette[index % palette.size],
                         label = app.appName
                     )
                 }
@@ -176,15 +183,15 @@ private fun TodayCircularSection(
         // 圆形进度图
         CircularProgressChart(
             segments = segments,
-            totalText = formatDuration(totalMinutes),
+            totalText = totalMinutes?.let(formatDuration) ?: "–",
             comparisonText = comparisonText,
-            isIncrease = if (diff != 0) isIncrease else null,
+            isIncrease = if (diff != null && diff != 0) isIncrease else null,
             size = 180.dp,
             strokeWidth = 20.dp
         )
 
         // 图例
-        if (appUsages.isNotEmpty() && totalMinutes > 0) {
+        if (appUsages.isNotEmpty() && totalMinutes != null && totalMinutes > 0) {
             Spacer(modifier = Modifier.height(20.dp))
 
             Row(
@@ -206,7 +213,7 @@ private fun TodayCircularSection(
                                 val index = appUsages.indexOf(app)
                                 val percent = (app.usageMinutes.toFloat() / totalMinutes * 100).toInt()
                                 LegendItem(
-                                    color = ChartColors[index % ChartColors.size],
+                                    color = palette[index % palette.size],
                                     name = app.appName,
                                     percent = percent,
                                     modifier = Modifier.weight(1f)
@@ -280,10 +287,10 @@ private fun WeeklyBarSection(
                     BarData(
                         label = day.dayOfWeek,
                         value = day.totalMinutes.toFloat(),
-                        displayText = formatDuration(day.totalMinutes),
+                        displayText = if (day.hasUsageRecord) formatDuration(day.totalMinutes) else "–",
                         isSelected = day.isSelected,
                         secondaryValue = day.interventionCount,
-                        secondaryText = if (day.interventionCount > 0) String.format(countPattern, day.interventionCount) else ""
+                        secondaryText = if (day.interventionCount > 0) String.format(java.util.Locale.ROOT, countPattern, day.interventionCount) else ""
                     )
                 }
             }
@@ -298,6 +305,7 @@ private fun WeeklyBarSection(
 
             // 本周总计
             val weekTotal = weeklyUsage.sumOf { it.totalMinutes }
+            val hasWeekUsageRecord = weeklyUsage.any { it.hasUsageRecord }
             val weekInterventions = weeklyUsage.sumOf { it.interventionCount }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -314,7 +322,7 @@ private fun WeeklyBarSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = formatDuration(weekTotal),
+                        text = if (hasWeekUsageRecord) formatDuration(weekTotal) else "–",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
@@ -440,7 +448,7 @@ private fun AppUsageItem(
 
 @Composable
 private fun MonthSection(
-    monthTotalMinutes: Int,
+    monthTotalMinutes: Int?,
     monthComparison: MonthComparisonData?,
     formatDuration: (Int) -> String
 ) {
@@ -464,8 +472,8 @@ private fun MonthSection(
             // 使用时长对比
             MonthComparisonRow(
                 label = stringResource(R.string.month_usage_time),
-                thisMonthValue = formatDuration(monthComparison.thisMonthUsage),
-                lastMonthValue = formatDuration(monthComparison.lastMonthUsage),
+                thisMonthValue = monthComparison.thisMonthUsage?.let(formatDuration) ?: "–",
+                lastMonthValue = monthComparison.lastMonthUsage?.let(formatDuration) ?: "–",
                 changePercent = monthComparison.usageChange,
                 isLowerBetter = true
             )
@@ -496,7 +504,7 @@ private fun MonthSection(
             // 没有对比数据时显示原来的总计
             ValueListItem(
                 title = stringResource(R.string.month_total_usage),
-                value = formatDuration(monthTotalMinutes),
+                value = monthTotalMinutes?.let(formatDuration) ?: "–",
                 valueColor = MaterialTheme.colorScheme.secondary
             )
         }
@@ -508,7 +516,7 @@ private fun MonthComparisonRow(
     label: String,
     thisMonthValue: String,
     lastMonthValue: String,
-    changePercent: Int,
+    changePercent: Int?,
     isLowerBetter: Boolean,
     isPercentageChange: Boolean = false
 ) {
@@ -538,28 +546,32 @@ private fun MonthComparisonRow(
             )
 
             // 变化百分比
-            val changeText = when {
-                changePercent == 0 -> stringResource(R.string.month_no_change)
-                changePercent > 0 -> if (isPercentageChange) "↑${abs(changePercent)}%"
-                    else stringResource(R.string.month_change_increase, abs(changePercent))
-                else -> if (isPercentageChange) "↓${abs(changePercent)}%"
-                    else stringResource(R.string.month_change_decrease, abs(changePercent))
+            val changeText = changePercent?.let { change ->
+                when {
+                    change == 0 -> stringResource(R.string.month_no_change)
+                    change > 0 -> if (isPercentageChange) "↑${abs(change)}%"
+                        else stringResource(R.string.month_change_increase, abs(change))
+                    else -> if (isPercentageChange) "↓${abs(change)}%"
+                        else stringResource(R.string.month_change_decrease, abs(change))
+                }
             }
 
             val changeColor = when {
-                changePercent == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+                changePercent == null || changePercent == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
                 isLowerBetter -> if (changePercent < 0) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.error
                 else -> if (changePercent > 0) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.error
             }
 
-            Text(
-                text = changeText,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = changeColor
-            )
+            if (changeText != null) {
+                Text(
+                    text = changeText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = changeColor
+                )
+            }
         }
     }
 }

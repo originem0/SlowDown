@@ -21,16 +21,37 @@ interface UsageRecordDao {
     @Query("SELECT * FROM usage_records WHERE date IN (:dates)")
     suspend fun getRecordsByDates(dates: List<String>): List<UsageRecord>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(record: UsageRecord)
+    /**
+     * 只允许较新的 UsageStats 快照覆盖旧快照。
+     * 同步任务可能重叠，普通 REPLACE 会让旧查询结果倒写回数据库。
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfMissing(record: UsageRecord)
+
+    @Query("""
+        UPDATE usage_records
+        SET usageMinutes = :usageMinutes, lastUpdated = :lastUpdated
+        WHERE packageName = :packageName AND date = :date AND lastUpdated < :lastUpdated
+    """)
+    suspend fun updateIfNewer(
+        packageName: String,
+        date: String,
+        usageMinutes: Int,
+        lastUpdated: Long
+    ): Int
+
+    @androidx.room.Transaction
+    suspend fun upsertIfNewer(record: UsageRecord) {
+        insertIfMissing(record)
+        updateIfNewer(record.packageName, record.date, record.usageMinutes, record.lastUpdated)
+    }
 
     @Query("""
         SELECT * FROM usage_records
-        WHERE packageName = :packageName
+        WHERE packageName = :packageName AND date BETWEEN :startDate AND :endDate
         ORDER BY date DESC
-        LIMIT :days
     """)
-    fun getRecentRecords(packageName: String, days: Int): Flow<List<UsageRecord>>
+    fun getRecentRecords(packageName: String, startDate: String, endDate: String): Flow<List<UsageRecord>>
 
     @Query("SELECT * FROM usage_records WHERE date = :date")
     fun getTodayRecords(date: String): Flow<List<UsageRecord>>

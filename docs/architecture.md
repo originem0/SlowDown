@@ -2,7 +2,7 @@
 
 ## 概述
 
-SlowDown 是一款基于 Android AccessibilityService 的应用监控系统，通过事件驱动 + 定时轮询的混合架构实现使用觉察与干预。
+SlowDown 是一款基于 Android AccessibilityService 的数字正念应用，通过窗口状态事件、UsageStats 同步与短视频定时检查实现使用觉察与干预。
 
 **核心技术栈**：
 - Kotlin + Jetpack Compose
@@ -10,10 +10,10 @@ SlowDown 是一款基于 Android AccessibilityService 的应用监控系统，�
 - UsageStatsManager（使用时长的唯一数据源）
 - Room Database + DataStore（数据持久化）
 
-**v1.2.0 架构原则**（理解本系统的钥匙）：
+**当前架构不变量**（时长同步自 v1.2.0 起采用单一数据源）：
 
 1. **计时单一数据源**：数据库里的使用分钟数永远来自 UsageStats 同步，无障碍服务不参与计时。任何向 `updateUsageMinutes` 写入非 UsageStats 来源数值的改动都应当被质疑。
-2. **决策逻辑纯函数化**：阈值判定（`UsageWarningPolicy`）、事件解析（`UsageStatsParser`）、冷却闸门（`CooldownGate`）、日期翻转（`DayStartTicker`）都是无 Android 依赖的可测试单元。
+2. **边界逻辑可测试**：阈值判定、UsageStats 事件解析、快照日期计算和今日边界翻转都有独立单测。持久化冷却闸门由 Room 事务保证原子性。
 3. **检测失败 ≠ 权限被拒**：所有依赖反射的探测（MIUI 后台弹出权限）返回三态，UNKNOWN 绝不触发自动降级。
 
 ---
@@ -41,10 +41,11 @@ SlowDown 是一款基于 Android AccessibilityService 的应用监控系统，�
 ┌─────────────────────┐         ┌─────────────────────────────┐
 │   Service Layer     │         │      Data Layer             │
 │                     │         │                             │
-│  AppMonitorService  │◄───────►│  Room Database (v7)         │
+│  AppMonitorService  │◄───────►│  Room Database (v8)         │
 │  (Accessibility，   │         │  ├── MonitoredApp           │
 │   只追踪前台身份)     │         │  ├── UsageRecord            │
-│                     │         │  └── InterventionRecord     │
+│                     │         │  ├── InterventionRecord     │
+│                     │         │  └── ServiceGateState       │
 │  UsageTracking      │         │                             │
 │  Manager (同步调度)  │         │  DataStore Preferences      │
 └─────────────────────┘         └─────────────────────────────┘
@@ -52,13 +53,13 @@ SlowDown 是一款基于 Android AccessibilityService 的应用监控系统，�
 纯函数单元（无 Android 依赖，全部有单元测试）：
   UsageStatsParser    事件流 → 每应用前台毫秒数
   UsageWarningPolicy  (used, limit, mode) → 警告类型
-  CooldownGate        原子 check-and-set 冷却闸门
+  UsageDateWindow     按快照时间计算本地日期与日界线
   DayStartTicker      "今日"边界的可观察源（跨午夜翻转）
 ```
 
 ---
 
-## 时长统计：单一数据源设计（v1.2.0 重构）
+## 时长统计：单一数据源设计（v1.2.0 起）
 
 ### 为什么重构
 
@@ -108,7 +109,7 @@ AccessibilityService 实现，系统核心入口。
 **职责**：
 - 监听 `TYPE_WINDOW_STATE_CHANGED` 事件
 - 维护**前台应用身份**（不计时）
-- 通过 CooldownGate 控制干预频率
+- 通过 Room 中的 ServiceGateState 控制跨进程冷却与每日通知频率
 - 协调干预弹窗触发
 - 灭屏时停掉视频检查定时器（防止口袋里亮屏弹窗）
 
@@ -117,10 +118,8 @@ AccessibilityService 实现，系统核心入口。
 | 变量 | 类型 | 用途 |
 |------|------|------|
 | `currentForegroundApp` | String? | 当前前台应用包名（身份追踪） |
-| `cooldownGate` | CooldownGate | 原子化冷却闸门（per-key check-and-set） |
-| `lastCheckTime` | ConcurrentHashMap | 500ms 防抖动 |
-| `shownLimitWarningToday` | MutableSet | 今日已显示 100% 温和警告的应用 |
-| `notifiedStrictToday` | MutableSet | 今日已发过 strict 通知的应用（通知一天一次） |
+| `serviceGateDao` | ServiceGateDao | Room 事务内原子化冷却与每日通知闸门 |
+| `lastCheckTime` | ConcurrentHashMap | 500ms 进程内防抖动，使用单调时钟 |
 | `currentVideoApp` | String? | 当前定时检查的视频应用 |
 | `screenStateReceiver` | BroadcastReceiver | ACTION_SCREEN_OFF → 停视频检查、清前台追踪 |
 
@@ -130,8 +129,6 @@ AccessibilityService 实现，系统核心入口。
 onAccessibilityEvent(event)
     ↓
 验证包名（非 SlowDown 自身、非系统应用）
-    ↓
-rootInActiveWindow 二次验证真实前台
     ↓
 handleForegroundChange（更新身份；切到被监控应用时触发 syncNow）
     ↓
@@ -144,7 +141,7 @@ checkAndShowUsageWarning（基于数据库值判定；同步完成回调还会�
 
 **文件位置**：`service/UsageTrackingManager.kt`
 
-同步调度器（v1.2.0 后职责大幅收窄）。
+同步调度器，只负责安排 UsageStats 同步与警告复查。
 
 **职责**：
 - 定期触发 UsageStats → 数据库同步（实现在 Repository 的 `syncUsageFor`）
@@ -168,13 +165,19 @@ checkAndShowUsageWarning（基于数据库值判定；同步完成回调还会�
 - 锁屏场景用 `setShowWhenLocked(true)` / `setTurnScreenOn(true)`；**不使用 FLAG_DISMISS_KEYGUARD**（健康提醒没有理由解除用户锁屏）
 - 干预记录通过 `SlowDownApp.applicationScope` 写库——回调里紧跟 `finish()`，挂在 viewModelScope 上会被取消导致统计丢失
 
-### 4. UsageWarningActivity（强制警告）
+### 4. UsageWarningActivity（限额提醒）
 
 **文件位置**：`ui/warning/UsageWarningActivity.kt`
 
-**触发条件**：
-- 使用达到 100%（严格模式）
-- 无限制 + 严格模式
+**触发条件**：使用达到 100% 的严格模式或无限制严格模式。温和限额提醒由 OverlayActivity 承载。
+
+### 5. MindfulExperience（共享呼吸视觉）
+
+**文件位置**：`ui/components/MindfulExperience.kt`
+
+`BreathingOrb` 在首页、普通干预和限额提醒之间复用。首页给光环保留主视觉位置，并把今日时长放在圆心；普通干预最多给光环 336dp，限额提醒最多 300dp，窄屏时按可用宽度缩小。光环用数层低对比径向渐变淡出，不画生硬的同心描边，让青绿色保持醒目而不过分夺目。
+
+同一个呼吸相位控制光环缩放和沉浸页面背景光晕，吸气扩张、呼气收拢；倒计时单独显示，不假装与呼吸秒数吻合。限额提醒在光环中央切换吸气/呼气文案，且不再叠加等待倒计时。系统关闭动画时回退为静态光环；沉浸页面保留安全区、纵向滚动和大字体下的可达操作。
 
 **行为语义（诚实版）**：strict 模式是**持续拦截弹窗**，不是真正"关闭"应用。重新打开会再次拦截（10 秒重触发闸门防事件风暴连弹），通知一天只发一次。
 
@@ -194,10 +197,10 @@ graph TD
     CheckEnabled -->|是| CheckMonitored{应用被监控?}
 
     CheckMonitored -->|否| Skip
-    CheckMonitored -->|是| CheckForeground{前台验证<br/>rootInActiveWindow}
+    CheckMonitored -->|是| CheckForeground{事件追踪的包名仍在前台?}
 
-    CheckForeground -->|不匹配| Skip
-    CheckForeground -->|匹配/null| CheckLimit{有每日限额?}
+    CheckForeground -->|否| Skip
+    CheckForeground -->|是| CheckLimit{有每日限额?}
 
     CheckLimit -->|无| NoLimitFlow[无限制流程]
     CheckLimit -->|有| CalcRatio[UsageWarningPolicy.decideWarning]
@@ -212,7 +215,7 @@ graph TD
 
     NoLimitFlow --> CheckStrictNoLimit{严格模式?}
     CheckStrictNoLimit -->|是| StrictGate[10s 重触发闸门]
-    CheckStrictNoLimit -->|否| CheckCooldown{CooldownGate.tryAcquire}
+    CheckStrictNoLimit -->|否| CheckCooldown{ServiceGateDao.tryAcquireCooldown}
 
     SoftReminder --> CheckCooldown
     LimitSoft --> CheckCooldown
@@ -227,7 +230,7 @@ graph TD
 
 ---
 
-## 冷却时间机制（CooldownGate）
+## 冷却时间机制（ServiceGateDao）
 
 ### 为什么原子化
 
@@ -235,33 +238,21 @@ graph TD
 
 ### 现在的实现
 
-```kotlin
-// util/CooldownGate.kt — 判断与占用在同一原子操作内完成
-fun tryAcquire(key: String, cooldownMs: Long): Boolean {
-    val t = now()
-    var acquired = false
-    lastFired.compute(key) { _, last ->
-        if (last == null || t - last >= cooldownMs) { acquired = true; t } else last
-    }
-    return acquired
-}
-```
-
-有 16 线程并发"恰好一个赢家"的单元测试（`CooldownGateTest`）。
+闸门状态保存在 `service_gate_states` 表。DAO 在事务中先插入缺失记录，再用带时间条件的单条 `UPDATE` 抢占闸门。多个服务协程或进程同时检查时，只有一次更新能成功。冷却使用墙上时钟保存，因此服务进程重建后状态仍然存在。
 
 ### 适用范围
 
 | 场景 | 闸门 |
 |------|------|
-| 深呼吸弹窗（SOFT_REMINDER） | 应用冷却（1–30 分钟，应用级覆盖全局） |
+| 深呼吸弹窗（SOFT_REMINDER） | Room 持久化应用冷却（1–30 分钟，应用级覆盖全局） |
 | 100% 软模式（LIMIT_REACHED_SOFT） | 应用冷却 |
 | 无限制 + 软模式 | 应用冷却 |
 | 视频应用定时检查 | 应用冷却 |
-| 强制警告（LIMIT_REACHED_STRICT） | **10 秒重触发闸门**（保持"再开再拦"语义，掐断连弹）+ 通知一天一次 |
+| 强制警告（LIMIT_REACHED_STRICT） | **10 秒持久化重触发闸门**（保持"再开再拦"语义，掐断连弹）+ 每日一次通知 |
 
 ### 内存管理
 
-1 小时周期清理 24 小时以上未触发的条目（`cleanupOlderThan`）。
+防抖状态每小时清理一次。持久化闸门在用户关闭服务时清空，监控应用移除时也应删除对应记录。
 
 ---
 
@@ -295,7 +286,7 @@ private fun <T> todayBound(query: (Long) -> Flow<T>): Flow<T> =
 2. 前台明确切换到其他应用
 3. 服务禁用 / 应用被取消监控
 
-`rootInActiveWindow == null`（全屏视频常见）时**继续检查**，不等同于"用户离开"。
+服务仅跟踪窗口状态事件中的包名，不读取窗口树；全屏视频画面不会因窗口节点不可用而被误判为离开。
 
 ---
 
@@ -324,8 +315,9 @@ enum class BackgroundStartStatus { GRANTED, DENIED, UNKNOWN }
 
 ### 后台启动 Activity
 
-- MIUI：反射设置 `Intent.mMiuiFlags = 0x2` 跳过后台启动限制（`MiuiHelper.addMiuiFlags`）
-- 非 MIUI：依赖 `SYSTEM_ALERT_WINDOW` 授权带来的 BAL（后台启动）豁免——**这是该权限真正的承重用途**，代码里没有 WindowManager.addView 不代表它没用
+- 无障碍服务在目标应用切换时尝试启动干预 Activity，系统可能按版本和 ROM 限制后台启动。
+- 没有依赖 MIUI 私有 Intent 标志或 `moveTaskToFront`。启动失败时展示由用户点击打开的普通通知。
+- `SYSTEM_ALERT_WINDOW` 仍用于系统允许的后台启动豁免。最终表现需要在目标 ROM 上验证。
 
 ---
 
@@ -380,7 +372,7 @@ data class InterventionRecord(
 
 ### 数据库版本
 
-当前 v7，`exportSchema = true`（schema 历史在 `app/schemas/`，随版本提交）。迁移注意：v6→7 把迁移建的自定义名索引（idx_*）替换为 Room 默认命名，使升级用户与全新安装 schema 一致。90 天数据自动清理在服务连接和每日翻转时触发。
+当前 v8，`exportSchema = true`（schema 历史在 `app/schemas/`，随版本提交）。v7→8 新增 `service_gate_states`，让冷却与每日通知闸门跨进程重建保留。v6→7 把迁移建的自定义名索引替换为 Room 默认命名。90 天数据自动清理在服务连接和日期翻转时触发。
 
 ---
 
@@ -438,20 +430,20 @@ NavGraph 向所有 ViewModel Factory 传 `applicationContext`。语言切换会 
 
 ## 测试策略
 
-76 个 JVM 单元测试（`./gradlew testDebugUnitTest`），核心原则：**逻辑提取成纯函数测真实现，不在测试里复制逻辑**。
+JVM 单元测试通过 `./gradlew testDebugUnitTest` 运行，核心原则是直接测试生产逻辑，不在测试里复制逻辑。
 
 | 被测单元 | 测试文件 | 覆盖点 |
 |---------|---------|--------|
 | UsageStatsParser | UsageStatsParserTest | 嵌套/越界/跨午夜/串数据回归 |
 | UsageWarningPolicy | UsageWarningPolicyTest | 阈值矩阵 ×soft/strict、除零防护 |
-| CooldownGate | CooldownGateTest | 并发恰好一个赢家 |
 | DayStartTicker | DayStartTickerTest | 虚拟时间跨午夜翻转 |
+| UsageDateWindow | UsageDateWindowTest | 午夜前后快照归属与当地日界线 |
 | PermissionState | PermissionStateTest | 三态决策矩阵 |
 | DashboardViewModel | DashboardViewModelAutoDisableTest | UNKNOWN 不静默关保护 |
 | OverlayViewModel | OverlayViewModelRecordTest | clear 后记录不丢 |
 | Repository | RepositoryTodayRolloverTest 等 | 午夜重查询、90 天清理 |
 
-设备端验证（需连接设备）：`./gradlew connectedDebugAndroidTest`——新装索引存在性、onNewIntent 刷新。
+当前测试集：77 个 JVM 单元测试和 8 个设备端测试。运行 `./gradlew testDebugUnitTest connectedDebugAndroidTest`。设备端覆盖新装索引、v7→v8 迁移、并发闸门、onNewIntent、首页光环尺寸，以及干预页和限额提醒的操作可达性。首页和统计页另有回归测试，确保无记录与真实零值分开显示。
 
 ---
 
@@ -463,12 +455,10 @@ NavGraph 向所有 ViewModel Factory 传 `applicationContext`。语言切换会 
 | SYSTEM_ALERT_WINDOW | 非 MIUI 设备后台启动弹窗的 BAL 豁免（承重，勿删） |
 | PACKAGE_USAGE_STATS | 使用时长获取 |
 | FOREGROUND_SERVICE(_SPECIAL_USE) | 前台服务（MIUI 防冻结） |
-| POST_NOTIFICATIONS | 通知 |
-| USE_FULL_SCREEN_INTENT | 弹窗启动失败时的通知回退 |
-| REORDER_TASKS | moveTaskToFront 强制弹窗到前台（MIUI） |
+| POST_NOTIFICATIONS | Android 13+ 的前台服务状态和提醒通知（需用户授权） |
 
 包可见性走 `<queries>` 的 launcher-intent 声明，**不使用** QUERY_ALL_PACKAGES。
 
 ---
 
-*最后更新：2026-06-11（v1.2.0 单一数据源重构）*
+*最后更新：2026-12-15（v1.3.0 呼吸界面、限额提醒与统计空值语义）*

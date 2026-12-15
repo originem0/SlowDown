@@ -38,11 +38,12 @@ class NotificationIdsTest {
     }
 
     @Test
-    fun `usage warning ids stay in the 2000-2999 band`() {
+    fun `usage warning ids use the full hash space`() {
         for (pkg in realWorldPackages + adversarialPackage()) {
             val id = NotificationIds.usageWarning(pkg)
-            assertTrue("$pkg -> $id 必须落在动态区 [2000, 2999]", id in 2000..2999)
+            assertTrue("$pkg -> $id must not use a reserved notification id", id !in setOf(1001, 1002))
         }
+        assertTrue((realWorldPackages + adversarialPackage()).map(NotificationIds::usageWarning).toSet().size >= 8)
     }
 
     @Test

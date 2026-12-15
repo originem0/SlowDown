@@ -57,7 +57,11 @@ interface InterventionDao {
     fun getCountSince(startTime: Long): Flow<Int>
 
     @Query("""
-        SELECT COUNT(*) * 5 FROM intervention_records
+        SELECT COALESCE(SUM(
+            CASE WHEN userChoice != 'continued'
+                 THEN MAX(actualWaitTime, countdownDuration)
+                 ELSE 0 END
+        ) / 60, 0) FROM intervention_records
         WHERE timestamp >= :startTime
         AND userChoice != 'continued'
     """)
@@ -66,7 +70,7 @@ interface InterventionDao {
     @Query("""
         SELECT
             COUNT(*) as total,
-            SUM(CASE WHEN userChoice != 'continued' THEN 1 ELSE 0 END) as successful
+            COALESCE(SUM(CASE WHEN userChoice != 'continued' THEN 1 ELSE 0 END), 0) as successful
         FROM intervention_records
         WHERE timestamp >= :startTime
     """)
@@ -82,7 +86,7 @@ interface InterventionDao {
     fun getDailyStats(startTime: Long): Flow<List<DailyStat>>
 
     @Query("""
-        SELECT appName, COUNT(*) as count
+        SELECT MAX(appName) as appName, COUNT(*) as count
         FROM intervention_records
         WHERE timestamp >= :startTime
         GROUP BY packageName
@@ -114,7 +118,7 @@ interface InterventionDao {
     @Query("""
         SELECT
             COUNT(*) as total,
-            SUM(CASE WHEN userChoice != 'continued' THEN 1 ELSE 0 END) as successful
+            COALESCE(SUM(CASE WHEN userChoice != 'continued' THEN 1 ELSE 0 END), 0) as successful
         FROM intervention_records
         WHERE timestamp >= :startTime AND timestamp < :endTime
     """)

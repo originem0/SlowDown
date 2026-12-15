@@ -8,6 +8,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.3.0] - 2026-12-15
+
+### Added
+- A generous soft-gradient breathing orb on the dashboard, overlay, and usage-limit screens, with calm deep-teal atmospheres and clear focal points.
+- Separate limit-reached language and breathing treatment so a restorative pause is not presented as another countdown.
+- Scrollable, safe-area-aware intervention layouts for landscape and large text; animations respect the system animator setting.
+- Instrumented size and action-reachability assertions for the dashboard breathing orb and intervention screens; captures device screenshots for review.
+
+### Changed
+- Reworked onboarding, dashboard, app list, app details, statistics, settings, navigation, charts, and shared components around a consistent compact surface system while preserving the teal palette and four main tabs.
+- Dashboard and statistics now distinguish missing usage records from a recorded zero, including weekly and monthly totals.
+- Updated notification permission access, onboarding skip behavior, accessibility actions, and empty states.
+- Raised targetSdk and compileSdk to Android 16 (API 36); enabled release minification and resource shrinking.
+
+### Fixed
+- Kept the v1.2.0 APK signing certificate, verified against the v1.3.0 release APK, so existing v1.2.0 installs can upgrade without reinstalling or clearing local data.
+- Persisted cooldown and once-per-day notification gates in Room v8, preventing duplicate interventions after service process recreation.
+- Corrected cross-midnight usage windows and serialized usage snapshots to keep newer data from being overwritten by stale syncs.
+- Prevented delayed onboarding suggestions from restoring apps after skip or manual selection.
+- Kept generated reports, signing keys, and APK build outputs out of Git; the signed APK is distributed as a release asset.
+
+### Verification
+- 77 JVM unit tests, lint (0 errors, 71 warnings), and debug/release builds pass; the signed Release APK verifies.
+- All eight instrumentation tests compile. The final device test run could not execute because no Android device was connected; the earlier seven-test API 36 run passed before the latest visual fixes.
+
+---
+
 ## [1.2.0] - 2026-06-11
 
 > **⚠️ 升级须知 / BREAKING**：本版本更换了签名密钥（旧密钥凭据曾意外进入版本历史，

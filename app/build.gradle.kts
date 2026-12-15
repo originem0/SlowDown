@@ -22,14 +22,14 @@ val hasReleaseSigning = listOf(
 
 android {
     namespace = "com.sharonZ.slowdown"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.sharonZ.slowdown"
         minSdk = 29
-        targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        targetSdk = 36
+        versionCode = 4
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -52,21 +52,22 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
-            } else {
-                // 没有签名配置时构建未签名 APK，并明确提示，避免静默产出不可安装的包
-                logger.warn(
-                    "RELEASE SIGNING NOT CONFIGURED: add RELEASE_STORE_FILE / RELEASE_STORE_PASSWORD / " +
-                    "RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD to local.properties. " +
-                    "assembleRelease will produce an UNSIGNED apk."
-                )
             }
+        }
+    }
+
+    bundle {
+        language {
+            // 应用内语言由 DataStore 控制，不能让 Play 拆掉另一种语言资源。
+            enableSplit = false
         }
     }
     compileOptions {
@@ -99,7 +100,7 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
-    implementation("androidx.compose.material:material-icons-extended")
+    implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
 
     implementation(libs.androidx.room.runtime)
@@ -120,4 +121,13 @@ dependencies {
     androidTestImplementation(libs.androidx.ui.test.junit4)
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
+}
+
+// 本地调试和单测不需要发布凭据。只在实际打包 release 时要求配置签名。
+if (!hasReleaseSigning) {
+    val requireReleaseSigning = tasks.register("requireReleaseSigning") {
+        doLast { throw GradleException("Release signing is not configured. Set RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD in local.properties.") }
+    }
+    tasks.matching { it.name == "packageRelease" || it.name == "packageReleaseBundle" || it.name == "bundleRelease" }
+        .configureEach { dependsOn(requireReleaseSigning) }
 }

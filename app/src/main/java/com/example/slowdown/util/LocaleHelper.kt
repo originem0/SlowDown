@@ -24,8 +24,6 @@ object LocaleHelper {
             "zh" -> Locale.SIMPLIFIED_CHINESE
             else -> Locale.ENGLISH
         }
-        Locale.setDefault(locale)
-
         val config = Configuration(context.resources.configuration)
         config.setLocale(locale)
         config.setLayoutDirection(locale)

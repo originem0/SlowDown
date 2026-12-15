@@ -1,6 +1,7 @@
 package com.sharonZ.slowdown.viewmodel
 
 import com.sharonZ.slowdown.util.AppLog
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class OverlayViewModel(
     private val repository: SlowDownRepository,
@@ -38,19 +40,21 @@ class OverlayViewModel(
     private var packageName: String = ""
     private var appName: String = ""
     private var initialCountdown: Int = 10
+    private val recordClaimed = AtomicBoolean(false)
 
     fun startCountdown(packageName: String, appName: String, seconds: Int) {
         this.packageName = packageName
         this.appName = appName
-        this.initialCountdown = seconds
-        this.startTime = System.currentTimeMillis()
+        this.initialCountdown = seconds.coerceIn(3, 30)
+        this.startTime = SystemClock.elapsedRealtime()
+        recordClaimed.set(false)
 
-        _countdown.value = seconds
+        _countdown.value = this.initialCountdown
         _canContinue.value = false
 
         countdownJob?.cancel()
         countdownJob = viewModelScope.launch {
-            for (i in seconds downTo 1) {
+            for (i in this@OverlayViewModel.initialCountdown downTo 1) {
                 _countdown.value = i
                 delay(1000)
             }
@@ -74,6 +78,7 @@ class OverlayViewModel(
      * 注意挂在 externalScope 而非 viewModelScope：调用方紧接着就会 finish()
      */
     fun recordAndFinish(userChoice: String) {
+        if (!recordClaimed.compareAndSet(false, true)) return
         // 在取消敏感的窗口外先快照状态，避免 Activity 销毁后读到被重置的字段
         val snapshotStartTime = startTime
         val snapshotPackage = packageName
@@ -88,7 +93,7 @@ class OverlayViewModel(
                 return@launch
             }
 
-            val actualWaitTime = ((System.currentTimeMillis() - snapshotStartTime) / 1000).toInt()
+            val actualWaitTime = ((SystemClock.elapsedRealtime() - snapshotStartTime) / 1000).toInt()
             // 边界值验证：actualWaitTime应该在合理范围内（1-300秒）
             val validatedWaitTime = actualWaitTime.coerceIn(1, 300)
 

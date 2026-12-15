@@ -1,14 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
    Android Auto Backup 配置（Android 11 及以下）
-   注意：此备份仅在用户开启 Google 备份时有效
+   行为数据不进入系统备份。
 -->
 <full-backup-content>
-    <!-- 备份 Room 数据库 -->
-    <include domain="database" path="slowdown_database" />
-    <include domain="database" path="slowdown_database-shm" />
-    <include domain="database" path="slowdown_database-wal" />
-
-    <!-- 备份 DataStore 设置 -->
-    <include domain="file" path="datastore/settings.preferences_pb" />
+    <!-- 使用统计和干预记录属于敏感行为数据，不进入系统备份。 -->
+    <exclude domain="root" path="." />
 </full-backup-content>

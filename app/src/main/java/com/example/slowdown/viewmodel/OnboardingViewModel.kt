@@ -3,13 +3,12 @@ package com.sharonZ.slowdown.viewmodel
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
+import android.app.Application
 import android.provider.Settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -34,7 +33,7 @@ import kotlinx.coroutines.withContext
  */
 class OnboardingViewModel(
     private val repository: SlowDownRepository,
-    private val context: Context
+    private val context: Application
 ) : ViewModel() {
 
     // ========================================
@@ -54,6 +53,8 @@ class OnboardingViewModel(
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+
+    private var shouldPreselectSuggestedApps = true
 
     private val userPreferences = UserPreferences(context)
 
@@ -134,6 +135,17 @@ class OnboardingViewModel(
             ))
         }
 
+        val notificationsEnabled = PermissionHelper.areNotificationsEnabled(context)
+        items.add(PermissionItem(
+            id = "notifications",
+            titleResId = R.string.notification_permission,
+            descriptionResId = R.string.notification_permission_subtitle,
+            icon = Icons.Outlined.Notifications,
+            isGranted = notificationsEnabled,
+            intentAction = Settings.ACTION_APP_NOTIFICATION_SETTINGS,
+            priority = PermissionPriority.OPTIONAL
+        ))
+
         // 建议权限 - OPTIONAL
         items.add(PermissionItem(
             id = "battery",
@@ -141,8 +153,8 @@ class OnboardingViewModel(
             descriptionResId = R.string.battery_subtitle,
             icon = Icons.Outlined.BatteryChargingFull,
             isGranted = PermissionHelper.isIgnoringBatteryOptimizations(context),
-            intentAction = Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-            intentData = "package:${context.packageName}",
+            // 打开系统列表，由用户手动管理。避免直接申请 Doze 豁免触发 Play 政策限制。
+            intentAction = Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,
             priority = PermissionPriority.OPTIONAL
         ))
 
@@ -150,6 +162,10 @@ class OnboardingViewModel(
     }
 
     fun requestPermission(item: PermissionItem) {
+        if (item.id == "notifications") {
+            PermissionHelper.openNotificationSettings(context)
+            return
+        }
         // 处理 MIUI 特殊权限
         if (item.intentAction == "miui_app_settings") {
             PermissionHelper.openMiuiAppSettings(context)
@@ -158,7 +174,7 @@ class OnboardingViewModel(
 
         val intent = Intent(item.intentAction).apply {
             if (item.intentData != null) {
-                data = Uri.parse(item.intentData)
+                data = item.intentData.toUri()
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -183,17 +199,13 @@ class OnboardingViewModel(
 
             val apps = withContext(Dispatchers.IO) {
                 val pm = context.packageManager
-                val installedApps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
-
-                // Filter to user apps (excluding system apps)
-                installedApps
+                val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                pm.queryIntentActivities(launcherIntent, 0)
+                    .mapNotNull { it.activityInfo?.applicationInfo }
+                    .distinctBy { it.packageName }
                     .filter { appInfo ->
-                        // User-installed apps
                         (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) == 0 &&
-                        // Not this app
-                        appInfo.packageName != context.packageName &&
-                        // Has a launcher activity
-                        pm.getLaunchIntentForPackage(appInfo.packageName) != null
+                            appInfo.packageName != context.packageName
                     }
                     .map { appInfo ->
                         AppInfo(
@@ -231,11 +243,14 @@ class OnboardingViewModel(
                 .map { it.packageName }
                 .toSet()
 
-            _selectedApps.value = installedSuggested
+            if (shouldPreselectSuggestedApps && _selectedApps.value.isEmpty()) {
+                _selectedApps.value = installedSuggested
+            }
         }
     }
 
     fun toggleAppSelection(packageName: String) {
+        shouldPreselectSuggestedApps = false
         val current = _selectedApps.value.toMutableSet()
         if (packageName in current) {
             current.remove(packageName)
@@ -245,7 +260,12 @@ class OnboardingViewModel(
         _selectedApps.value = current
     }
 
-    fun saveSelectedApps() {
+    fun clearSelectedApps() {
+        shouldPreselectSuggestedApps = false
+        _selectedApps.value = emptySet()
+    }
+
+    fun saveSelectedApps(onComplete: () -> Unit) {
         viewModelScope.launch {
             val pm = context.packageManager
 
@@ -270,15 +290,17 @@ class OnboardingViewModel(
                     // App might have been uninstalled, skip
                 }
             }
+            onComplete()
         }
     }
 
     // ========================================
     // Completion
     // ========================================
-    fun completeOnboarding() {
+    fun completeOnboarding(onComplete: () -> Unit) {
         viewModelScope.launch {
             userPreferences.setOnboardingCompleted(true)
+            onComplete()
         }
     }
 
@@ -287,7 +309,7 @@ class OnboardingViewModel(
     // ========================================
     class Factory(
         private val repository: SlowDownRepository,
-        private val context: Context
+        private val context: Application
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {

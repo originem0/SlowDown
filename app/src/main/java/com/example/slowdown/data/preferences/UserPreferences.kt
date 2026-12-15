@@ -32,10 +32,10 @@ class UserPreferences(private val context: Context) {
         .map { preferences -> preferences[SERVICE_ENABLED] ?: false }
 
     val defaultCountdown: Flow<Int> = context.dataStore.data
-        .map { preferences -> preferences[DEFAULT_COUNTDOWN] ?: 10 }
+        .map { preferences -> (preferences[DEFAULT_COUNTDOWN] ?: 10).coerceIn(3, 30) }
 
     val cooldownMinutes: Flow<Int> = context.dataStore.data
-        .map { preferences -> preferences[COOLDOWN_MINUTES] ?: 5 }
+        .map { preferences -> (preferences[COOLDOWN_MINUTES] ?: 5).coerceIn(1, 30) }
 
     val miuiAutoStartConfirmed: Flow<Boolean> = context.dataStore.data
         .map { preferences -> preferences[MIUI_AUTO_START_CONFIRMED] ?: false }
@@ -57,13 +57,13 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setDefaultCountdown(seconds: Int) {
         context.dataStore.edit { preferences ->
-            preferences[DEFAULT_COUNTDOWN] = seconds
+            preferences[DEFAULT_COUNTDOWN] = seconds.coerceIn(3, 30)
         }
     }
 
     suspend fun setCooldownMinutes(minutes: Int) {
         context.dataStore.edit { preferences ->
-            preferences[COOLDOWN_MINUTES] = minutes
+            preferences[COOLDOWN_MINUTES] = minutes.coerceIn(1, 30)
         }
     }
 
@@ -96,7 +96,7 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setAppLanguage(language: String) {
         context.dataStore.edit { preferences ->
-            preferences[APP_LANGUAGE] = language
+            preferences[APP_LANGUAGE] = if (language == "zh") "zh" else "en"
         }
     }
 
@@ -115,7 +115,14 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setCustomReminderTexts(texts: String) {
         context.dataStore.edit { preferences ->
-            preferences[CUSTOM_REMINDER_TEXTS] = texts
+            val normalized = texts
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .take(10)
+                .joinToString("\n")
+                .take(2_000)
+            preferences[CUSTOM_REMINDER_TEXTS] = normalized
         }
     }
 }

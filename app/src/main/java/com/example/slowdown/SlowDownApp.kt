@@ -6,7 +6,6 @@ import com.sharonZ.slowdown.data.local.AppDatabase
 import com.sharonZ.slowdown.data.preferences.UserPreferences
 import com.sharonZ.slowdown.data.repository.SlowDownRepository
 import com.sharonZ.slowdown.util.LocaleHelper
-import com.sharonZ.slowdown.util.MiuiHelper
 import com.sharonZ.slowdown.util.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +27,9 @@ class SlowDownApp : Application() {
             monitoredAppDao = database.monitoredAppDao(),
             usageRecordDao = database.usageRecordDao(),
             userPreferences = userPreferences,
-            context = this
+            context = this,
+            maintenanceDao = database.maintenanceDao(),
+            serviceGateDao = database.serviceGateDao()
         )
     }
 
@@ -37,6 +38,10 @@ class SlowDownApp : Application() {
     @Volatile
     var cachedLanguage: String = "en"
         private set
+
+    fun updateCachedLanguage(language: String) {
+        cachedLanguage = if (language == "zh") "zh" else "en"
+    }
 
     /**
      * 应用所选语言的 Context（用于 Activity 之外取字符串：通知、Service、
@@ -53,10 +58,6 @@ class SlowDownApp : Application() {
 
     override fun attachBaseContext(base: android.content.Context?) {
         super.attachBaseContext(base)
-        // 在 MIUI 设备上尝试解除反射限制
-        if (MiuiHelper.isMiui()) {
-            MiuiHelper.tryUnsealReflection()
-        }
     }
 
     override fun onCreate() {
@@ -65,7 +66,7 @@ class SlowDownApp : Application() {
         // Setup global exception handler for crash logging
         setupExceptionHandler()
 
-        // 创建通知频道（Full-Screen Intent 需要）
+        // 提前创建前台服务与提醒通知频道。
         NotificationHelper.createNotificationChannel(this)
 
         // 异步预加载语言设置，后续 Activity 可直接使用缓存

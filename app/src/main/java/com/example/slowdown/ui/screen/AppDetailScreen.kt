@@ -1,1289 +1,326 @@
 package com.sharonZ.slowdown.ui.screen
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.sharonZ.slowdown.ui.components.*
-import com.sharonZ.slowdown.util.AppInfo
-import com.sharonZ.slowdown.viewmodel.AppDetailViewModel
-import com.google.accompanist.drawablepainter.rememberDrawablePainter
-import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sharonZ.slowdown.R
+import com.sharonZ.slowdown.data.local.entity.MonitoredApp
+import com.sharonZ.slowdown.ui.components.*
+import com.sharonZ.slowdown.ui.theme.SlowDownDesign as DS
+import com.sharonZ.slowdown.util.AppInfo
+import com.sharonZ.slowdown.util.formatDuration
+import com.sharonZ.slowdown.util.matches
+import com.sharonZ.slowdown.viewmodel.AppDetailViewModel
+import com.sharonZ.slowdown.viewmodel.sevenDayAverage
 
-/**
- * 限制模式枚举
- */
-private enum class RestrictionMode {
-    NO_INTERVENTION,    // 不干预：仅监控统计
-    SOFT_REMINDER,      // 温和提醒：显示深呼吸，可继续使用
-    STRICT_LIMIT,       // 严格限制：达到限额后禁止使用
-    COMPLETELY_BLOCKED  // 完全禁止：打开即阻止
+private enum class Mode(val title: Int, val description: Int) {
+    TRACK(R.string.tracking_only_title, R.string.tracking_only_desc),
+    GENTLE(R.string.gentle_reminder_title, R.string.gentle_reminder_desc),
+    LIMIT(R.string.strict_limit_title, R.string.strict_limit_desc),
+    BLOCK(R.string.completely_blocked_title, R.string.completely_blocked_desc)
 }
 
-/**
- * 根据当前设置判断限制模式
- */
-private fun getCurrentMode(dailyLimit: Int?, limitMode: String, isEnabled: Boolean): RestrictionMode {
-    if (!isEnabled) return RestrictionMode.NO_INTERVENTION
-    return when {
-        dailyLimit == null && limitMode == "strict" -> RestrictionMode.COMPLETELY_BLOCKED
-        dailyLimit == null && limitMode == "soft" -> RestrictionMode.SOFT_REMINDER
-        dailyLimit != null && limitMode == "strict" -> RestrictionMode.STRICT_LIMIT
-        dailyLimit != null && limitMode == "soft" -> RestrictionMode.SOFT_REMINDER
-        else -> RestrictionMode.SOFT_REMINDER
-    }
+private val MonitoredApp.mode: Mode get() = when {
+    !isEnabled -> Mode.TRACK
+    limitMode != "strict" -> Mode.GENTLE
+    dailyLimitMinutes == null -> Mode.BLOCK
+    else -> Mode.LIMIT
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppDetailScreen(
-    viewModel: AppDetailViewModel,
-    onNavigateBack: () -> Unit
-) {
-    val monitoredApp by viewModel.monitoredApp.collectAsState()
-    val appInfo by viewModel.appInfo.collectAsState()
-    val todayUsage by viewModel.todayUsage.collectAsState()
-    val recentUsage by viewModel.recentUsage.collectAsState()
-    val installedApps by viewModel.installedApps.collectAsState()
-    val globalCooldownMinutes by viewModel.globalCooldownMinutes.collectAsState()
-
-    val app = monitoredApp
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = app?.appName ?: stringResource(R.string.app_settings),
-                        fontWeight = FontWeight.SemiBold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                windowInsets = WindowInsets(0.dp)
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { padding ->
+fun AppDetailScreen(viewModel: AppDetailViewModel, onNavigateBack: () -> Unit) {
+    val monitored by viewModel.monitoredApp.collectAsStateWithLifecycle()
+    val loaded by viewModel.loaded.collectAsStateWithLifecycle()
+    val failed by viewModel.failed.collectAsStateWithLifecycle()
+    val info by viewModel.appInfo.collectAsStateWithLifecycle()
+    val usage by viewModel.todayUsage.collectAsStateWithLifecycle()
+    val recent by viewModel.recentUsage.collectAsStateWithLifecycle()
+    val installed by viewModel.installedApps.collectAsStateWithLifecycle()
+    val global by viewModel.globalCooldownMinutes.collectAsStateWithLifecycle()
+    val app = monitored
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text(stringResource(R.string.app_settings)) },
+            navigationIcon = {
+                IconButton(onNavigateBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                }
+            },
+            windowInsets = WindowInsets(0.dp),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+        )
         if (app == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(strokeWidth = 3.dp)
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-            ) {
-                // 应用头部
-                item {
-                    AppHeader(appInfo = appInfo, appName = app.appName)
-                }
-
-                // 使用统计
-                item {
-                    SectionTitle(title = stringResource(R.string.today_usage), paddingTop = 8.dp)
-                }
-
-                item {
-                    UsageStatsSection(
-                        todayUsage = todayUsage,
-                        weeklyAverage = if (recentUsage.isNotEmpty()) {
-                            recentUsage.sumOf { it.usageMinutes } / recentUsage.size
-                        } else 0
-                    )
-                }
-
-                // 限制模式（统一设置区域）
-                item {
-                    SectionTitle(title = stringResource(R.string.restriction_mode), paddingTop = 8.dp)
-                }
-
-                item {
-                    RestrictionModeSection(
-                        currentLimit = app.dailyLimitMinutes,
-                        currentMode = app.limitMode,
-                        isEnabled = app.isEnabled,
-                        onModeChange = { mode, limit ->
-                            // 使用原子更新，一次性设置所有字段，避免状态竞争
-                            when (mode) {
-                                RestrictionMode.NO_INTERVENTION -> {
-                                    // 仅统计：禁用限制，重置为 soft 模式和无时间限制
-                                    viewModel.updateRestrictionMode(
-                                        isEnabled = false,
-                                        limitMode = "soft",
-                                        dailyLimitMinutes = null
-                                    )
-                                }
-                                RestrictionMode.SOFT_REMINDER -> {
-                                    // 温和提醒：启用，soft 模式，保留传入的时间限制
-                                    viewModel.updateRestrictionMode(
-                                        isEnabled = true,
-                                        limitMode = "soft",
-                                        dailyLimitMinutes = limit
-                                    )
-                                }
-                                RestrictionMode.STRICT_LIMIT -> {
-                                    // 严格限制：启用，strict 模式，必须有时间限制
-                                    viewModel.updateRestrictionMode(
-                                        isEnabled = true,
-                                        limitMode = "strict",
-                                        dailyLimitMinutes = limit
-                                    )
-                                }
-                                RestrictionMode.COMPLETELY_BLOCKED -> {
-                                    // 完全禁止：启用，strict 模式，无时间限制
-                                    viewModel.updateRestrictionMode(
-                                        isEnabled = true,
-                                        limitMode = "strict",
-                                        dailyLimitMinutes = null
-                                    )
-                                }
-                            }
-                        }
-                    )
-                }
-
-                // 其他设置
-                item {
-                    SectionTitle(title = stringResource(R.string.other_settings), paddingTop = 8.dp)
-                }
-
-                // 视频应用模式
-                item {
-                    VideoAppModeSection(
-                        isVideoApp = app.isVideoApp,
-                        onVideoAppModeChange = { viewModel.updateVideoAppMode(it) }
-                    )
-                }
-
-                // 冷却时间设置
-                item {
-                    CooldownSection(
-                        currentCooldown = app.cooldownMinutes,
-                        globalCooldown = globalCooldownMinutes,
-                        onCooldownChange = { viewModel.updateCooldownMinutes(it) }
-                    )
-                }
-
-                item {
-                    RedirectSection(
-                        currentRedirect = app.redirectPackage,
-                        installedApps = installedApps,
-                        currentPackage = app.packageName,
-                        onRedirectSelected = { viewModel.updateRedirectApp(it) }
-                    )
-                }
-
-                item { Spacer(modifier = Modifier.height(24.dp)) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AppHeader(appInfo: AppInfo?, appName: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (appInfo?.icon != null) {
-            Image(
-                painter = rememberDrawablePainter(drawable = appInfo.icon),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(12.dp))
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = appName.take(1),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.width(16.dp))
-
-        Column {
-            Text(
-                text = appName,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Medium
-            )
-            if (appInfo != null) {
-                Text(
-                    text = appInfo.packageName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun UsageStatsSection(
-    todayUsage: Int,
-    weeklyAverage: Int
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            StatValue(
-                value = stringResource(R.string.minutes_format, todayUsage),
-                label = stringResource(R.string.today_usage),
-                valueColor = MaterialTheme.colorScheme.primary
-            )
-            StatValue(
-                value = "$weeklyAverage ${stringResource(R.string.minutes_per_day)}",
-                label = stringResource(R.string.weekly_average),
-                valueColor = MaterialTheme.colorScheme.secondary
-            )
-        }
-        ListDivider(startIndent = 0.dp)
-    }
-}
-
-/**
- * 统一的限制模式设置区域
- * 将模式选择和时间限制整合为四个清晰的选项
- */
-@Composable
-private fun RestrictionModeSection(
-    currentLimit: Int?,
-    currentMode: String,
-    isEnabled: Boolean,
-    onModeChange: (RestrictionMode, Int?) -> Unit
-) {
-    val currentRestrictionMode = getCurrentMode(currentLimit, currentMode, isEnabled)
-    var showTimePicker by remember { mutableStateOf(false) }
-    var editingMode by remember { mutableStateOf<RestrictionMode?>(null) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-    ) {
-        // 选项1：仅统计
-        RestrictionModeItem(
-            title = stringResource(R.string.tracking_only_title),
-            description = stringResource(R.string.tracking_only_desc),
-            selected = currentRestrictionMode == RestrictionMode.NO_INTERVENTION,
-            onClick = { onModeChange(RestrictionMode.NO_INTERVENTION, null) }
-        )
-        ListDivider(startIndent = 52.dp)
-
-        // 选项2：温和提醒
-        RestrictionModeItem(
-            title = stringResource(R.string.gentle_reminder_title),
-            description = when {
-                currentRestrictionMode == RestrictionMode.SOFT_REMINDER && currentLimit != null ->
-                    stringResource(R.string.gentle_reminder_with_limit, currentLimit)
-                currentRestrictionMode == RestrictionMode.SOFT_REMINDER ->
-                    stringResource(R.string.gentle_reminder_every_open)
-                else -> stringResource(R.string.gentle_reminder_desc)
-            },
-            selected = currentRestrictionMode == RestrictionMode.SOFT_REMINDER,
-            showTimeConfig = currentRestrictionMode == RestrictionMode.SOFT_REMINDER,
-            currentLimit = if (currentRestrictionMode == RestrictionMode.SOFT_REMINDER) currentLimit else null,
-            onClick = {
-                // 直接切换到温和提醒模式（保留当前时间限制）
-                onModeChange(RestrictionMode.SOFT_REMINDER, currentLimit)
-            },
-            onTimeClick = {
-                editingMode = RestrictionMode.SOFT_REMINDER
-                showTimePicker = true
-            }
-        )
-        ListDivider(startIndent = 52.dp)
-
-        // 选项3：严格限制
-        RestrictionModeItem(
-            title = stringResource(R.string.strict_limit_title),
-            description = when {
-                currentRestrictionMode == RestrictionMode.STRICT_LIMIT && currentLimit != null ->
-                    stringResource(R.string.strict_limit_with_limit, currentLimit)
-                else -> stringResource(R.string.strict_limit_desc)
-            },
-            selected = currentRestrictionMode == RestrictionMode.STRICT_LIMIT,
-            showTimeConfig = currentRestrictionMode == RestrictionMode.STRICT_LIMIT,
-            currentLimit = if (currentRestrictionMode == RestrictionMode.STRICT_LIMIT) currentLimit else null,
-            onClick = {
-                // 严格限制必须有时间限额，如果没有则弹出选择器
-                if (currentLimit != null) {
-                    onModeChange(RestrictionMode.STRICT_LIMIT, currentLimit)
-                } else {
-                    editingMode = RestrictionMode.STRICT_LIMIT
-                    showTimePicker = true
-                }
-            },
-            onTimeClick = {
-                editingMode = RestrictionMode.STRICT_LIMIT
-                showTimePicker = true
-            },
-            accentColor = MaterialTheme.colorScheme.tertiary
-        )
-        ListDivider(startIndent = 52.dp)
-
-        // 选项4：完全禁止
-        RestrictionModeItem(
-            title = stringResource(R.string.completely_blocked_title),
-            description = stringResource(R.string.completely_blocked_desc),
-            selected = currentRestrictionMode == RestrictionMode.COMPLETELY_BLOCKED,
-            onClick = { onModeChange(RestrictionMode.COMPLETELY_BLOCKED, null) },
-            accentColor = MaterialTheme.colorScheme.error
-        )
-        ListDivider(startIndent = 0.dp)
-    }
-
-    // 时间选择对话框
-    if (showTimePicker && editingMode != null) {
-        TimeLimitPickerDialog(
-            currentValue = currentLimit,  // 传入实际值，null 表示无限制
-            allowNoLimit = editingMode == RestrictionMode.SOFT_REMINDER,
-            onDismiss = {
-                showTimePicker = false
-                editingMode = null
-            },
-            onConfirm = { minutes ->
-                onModeChange(editingMode!!, minutes)
-                showTimePicker = false
-                editingMode = null
-            }
-        )
-    }
-}
-
-/**
- * 单个限制模式选项
- * 使用 clickable 替代 selectable 以提高响应性
- */
-@Composable
-private fun RestrictionModeItem(
-    title: String,
-    description: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    showTimeConfig: Boolean = false,
-    currentLimit: Int? = null,
-    onTimeClick: (() -> Unit)? = null,
-    accentColor: Color = MaterialTheme.colorScheme.primary
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),  // 增加垂直 padding 使点击区域更大
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RadioButton(
-            selected = selected,
-            onClick = onClick,  // RadioButton 也响应点击
-            colors = RadioButtonDefaults.colors(
-                selectedColor = accentColor
-            )
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        // 时间配置按钮（仅在选中且需要时显示）
-        if (showTimeConfig && onTimeClick != null) {
-            Spacer(modifier = Modifier.width(8.dp))
-            OutlinedButton(
-                onClick = onTimeClick,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.height(32.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Schedule,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = if (currentLimit != null) stringResource(R.string.minutes_format, currentLimit) else stringResource(R.string.no_limit),
-                    style = MaterialTheme.typography.labelMedium
-                )
-            }
-        }
-    }
-}
-
-/**
- * 时间限制选择对话框
- */
-@Composable
-private fun TimeLimitPickerDialog(
-    currentValue: Int?,  // 改为可空，null 表示无限制
-    allowNoLimit: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: (Int?) -> Unit
-) {
-    // 根据当前值初始化状态
-    // 如果 currentValue 是 null（无限制）且允许无限制，则 selectedPreset 为 null
-    // 否则使用 currentValue 或默认值 30
-    var selectedPreset by remember { mutableStateOf(currentValue) }
-    var showCustomInput by remember { mutableStateOf(false) }
-    var customValue by remember { mutableStateOf((currentValue ?: 30).toString()) }
-
-    val presets = listOf(
-        15 to "15 分钟",
-        30 to "30 分钟",
-        60 to "1 小时",
-        120 to "2 小时"
-    )
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.set_daily_limit)) },
-        text = {
-            Column {
-                if (allowNoLimit) {
-                    // 无限制选项
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .selectable(
-                                selected = selectedPreset == null && !showCustomInput,
-                                onClick = {
-                                    selectedPreset = null
-                                    showCustomInput = false
-                                },
-                                role = Role.RadioButton
-                            )
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = selectedPreset == null && !showCustomInput,
-                            onClick = null
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.no_limit_remind_every_open))
-                    }
-                }
-
-                // 预设选项
-                presets.forEach { (value, label) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .selectable(
-                                selected = selectedPreset == value && !showCustomInput,
-                                onClick = {
-                                    selectedPreset = value
-                                    showCustomInput = false
-                                },
-                                role = Role.RadioButton
-                            )
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = selectedPreset == value && !showCustomInput,
-                            onClick = null
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(label)
-                    }
-                }
-
-                // 自定义选项
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(
-                            selected = showCustomInput,
-                            onClick = { showCustomInput = true },
-                            role = Role.RadioButton
-                        )
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(
-                        selected = showCustomInput,
-                        onClick = null
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.custom))
-                }
-
-                // 自定义输入框
-                if (showCustomInput) {
-                    OutlinedTextField(
-                        value = customValue,
-                        onValueChange = { newValue ->
-                            if (newValue.isEmpty() || newValue.all { it.isDigit() }) {
-                                customValue = newValue
-                            }
-                        },
-                        label = { Text(stringResource(R.string.enter_minutes)) },
-                        suffix = { Text(stringResource(R.string.minutes_label)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val result = if (showCustomInput) {
-                        customValue.toIntOrNull()
-                    } else {
-                        selectedPreset
-                    }
-                    onConfirm(result)
-                },
-                enabled = if (showCustomInput) {
-                    customValue.toIntOrNull()?.let { it in 1..1440 } == true
-                } else {
-                    true
-                }
-            ) {
-                Text(stringResource(R.string.confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-// ========== 以下为旧组件，保留以备参考 ==========
-
-/**
- * [已弃用] 每日限额设置
- * 包含"完全禁止"快捷选项（无限制+强制关闭模式）
- */
-@Composable
-private fun DailyLimitSection(
-    currentLimit: Int?,
-    currentMode: String,
-    onLimitChange: (Int?) -> Unit,
-    onCompletelyBlocked: () -> Unit
-) {
-    var showCustomDialog by remember { mutableStateOf(false) }
-
-    // 检查是否为完全禁止模式
-    val isCompletelyBlocked = currentLimit == null && currentMode == "strict"
-
-    // 预设选项
-    val presetOptions = listOf(
-        null to "无限制",
-        15 to "15 分钟",
-        30 to "30 分钟",
-        60 to "1 小时",
-        120 to "2 小时"
-    )
-
-    // 检查当前值是否在预设中（排除完全禁止的情况）
-    val isCustomValue = !isCompletelyBlocked && currentLimit != null && presetOptions.none { it.first == currentLimit }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .selectableGroup()
-    ) {
-        // 完全禁止选项（置顶，带特殊样式）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(
-                    selected = isCompletelyBlocked,
-                    onClick = { onCompletelyBlocked() },
-                    role = Role.RadioButton
-                )
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RadioButton(
-                selected = isCompletelyBlocked,
-                onClick = null,
-                colors = RadioButtonDefaults.colors(
-                    selectedColor = MaterialTheme.colorScheme.error
-                )
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.completely_blocked_simple),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (isCompletelyBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                    fontWeight = if (isCompletelyBlocked) FontWeight.Medium else FontWeight.Normal
-                )
-                Text(
-                    text = stringResource(R.string.blocked_on_open),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        ListDivider(startIndent = 52.dp)
-
-        // 预设选项
-        presetOptions.forEach { (value, label) ->
-            // 无限制选项：只有当 limitMode 不是 strict 时才选中
-            val selected = if (value == null) {
-                currentLimit == null && currentMode != "strict"
-            } else {
-                currentLimit == value
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectable(
-                        selected = selected,
-                        onClick = { onLimitChange(value) },
-                        role = Role.RadioButton
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(
-                    selected = selected,
-                    onClick = null
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            ListDivider(startIndent = 52.dp)
-        }
-
-        // 自定义选项
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(
-                    selected = isCustomValue,
-                    onClick = { showCustomDialog = true },
-                    role = Role.RadioButton
-                )
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RadioButton(
-                selected = isCustomValue,
-                onClick = null
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = stringResource(R.string.custom),
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.weight(1f)
-            )
-            if (isCustomValue && currentLimit != null) {
-                Text(
-                    text = stringResource(R.string.minutes_format, currentLimit),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        ListDivider(startIndent = 0.dp)
-    }
-
-    // 自定义输入对话框
-    if (showCustomDialog) {
-        CustomLimitDialog(
-            currentValue = currentLimit ?: 30,
-            onDismiss = { showCustomDialog = false },
-            onConfirm = { minutes ->
-                onLimitChange(minutes)
-                showCustomDialog = false
-            }
-        )
-    }
-}
-
-@Composable
-private fun CustomLimitDialog(
-    currentValue: Int,
-    onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit
-) {
-    var inputValue by remember { mutableStateOf(currentValue.toString()) }
-    val isValid = inputValue.toIntOrNull()?.let { it in 1..1440 } == true
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.set_daily_limit)) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = inputValue,
-                    onValueChange = { newValue ->
-                        if (newValue.isEmpty() || newValue.all { it.isDigit() }) {
-                            inputValue = newValue
-                        }
-                    },
-                    label = { Text(stringResource(R.string.enter_minutes)) },
-                    suffix = { Text(stringResource(R.string.minute_unit)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    isError = inputValue.isNotEmpty() && !isValid,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (inputValue.isNotEmpty() && !isValid) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.input_range_error),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { inputValue.toIntOrNull()?.let { onConfirm(it) } },
-                enabled = isValid
-            ) {
-                Text(stringResource(R.string.confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-/**
- * 限制模式选择
- * 完全禁止模式时此区域禁用
- */
-@Composable
-private fun LimitModeSection(
-    currentMode: String,
-    isCompletelyBlocked: Boolean,
-    onModeChange: (String) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .selectableGroup()
-    ) {
-        // 完全禁止时显示提示
-        if (isCompletelyBlocked) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.already_blocked_mode),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            ListDivider(startIndent = 0.dp)
+            if (!loaded) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else EmptyState(stringResource(R.string.app_removed), stringResource(R.string.back), onClick = onNavigateBack)
             return@Column
         }
-
-        // 软提醒
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(
-                    selected = currentMode == "soft",
-                    onClick = { onModeChange("soft") },
-                    role = Role.RadioButton
-                )
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RadioButton(
-                selected = currentMode == "soft",
-                onClick = null
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.soft_reminder),
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    text = stringResource(R.string.soft_reminder_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        ListDivider(startIndent = 52.dp)
-
-        // 强制关闭
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(
-                    selected = currentMode == "strict",
-                    onClick = { onModeChange("strict") },
-                    role = Role.RadioButton
-                )
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RadioButton(
-                selected = currentMode == "strict",
-                onClick = null
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.force_close),
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    text = stringResource(R.string.force_close_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        ListDivider(startIndent = 0.dp)
-    }
-}
-
-/**
- * 视频应用模式开关
- * 开启后使用定时器主动触发弹窗检查，适用于抖音、B站等短视频应用
- */
-@Composable
-private fun VideoAppModeSection(
-    isVideoApp: Boolean,
-    onVideoAppModeChange: (Boolean) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onVideoAppModeChange(!isVideoApp) }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.video_mode),
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    text = if (isVideoApp) stringResource(R.string.video_mode_enabled) else stringResource(R.string.video_mode_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isVideoApp) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(
-                checked = isVideoApp,
-                onCheckedChange = onVideoAppModeChange
-            )
-        }
-        ListDivider(startIndent = 0.dp)
-    }
-}
-
-/**
- * 冷却时间设置
- * 可选择使用全局设置或为当前应用设置单独的冷却时间
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CooldownSection(
-    currentCooldown: Int?,
-    globalCooldown: Int,
-    onCooldownChange: (Int?) -> Unit
-) {
-    // 预设的冷却时间选项（1, 3, 5, 10, 15, 20, 25, 30分钟）
-    val cooldownOptions = listOf(1, 3, 5, 10, 15, 20, 25, 30)
-
-    // 是否使用全局设置
-    val useGlobal = currentCooldown == null
-
-    // 当前选中的值（用于下拉框显示）
-    val selectedValue = currentCooldown ?: globalCooldown
-
-    // 下拉框展开状态
-    var expanded by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-    ) {
-        // 标题行
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.cooldown_time),
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    text = stringResource(R.string.cooldown_time_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        // 使用全局设置复选框
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                    if (!useGlobal) {
-                        onCooldownChange(null)
+        if (failed) Text(stringResource(R.string.save_error), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+            item {
+                Panel {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AppIcon(app.appName, info, 48.dp)
+                        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                            Text(app.appName, style = MaterialTheme.typography.titleLarge)
+                            Text(app.packageName, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
+                    ListDivider()
+                    val ctx = LocalContext.current
+                    MetricGroup(listOf(
+                        stringResource(R.string.today_usage) to formatDuration(ctx, usage),
+                        stringResource(R.string.weekly_average) to formatDuration(ctx, sevenDayAverage(recent))
+                    ))
                 }
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Checkbox(
-                checked = useGlobal,
-                onCheckedChange = { checked ->
-                    if (checked) {
-                        onCooldownChange(null)
-                    } else {
-                        // 切换到自定义时，使用最接近当前值的预设选项
-                        val defaultValue = cooldownOptions.minByOrNull { kotlin.math.abs(it - selectedValue) } ?: 5
-                        onCooldownChange(defaultValue)
-                    }
+            }
+            item {
+                SectionTitle(stringResource(R.string.restriction_mode))
+                ModePicker(app) { mode, time ->
+                    viewModel.updateRestrictionMode(mode != Mode.TRACK,
+                        if (mode == Mode.LIMIT || mode == Mode.BLOCK) "strict" else "soft", time)
                 }
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.use_global_cooldown, globalCooldown),
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (useGlobal) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            )
-        }
-
-        // 自定义下拉框
-        if (!useGlobal) {
-            ExposedDropdownMenuBox(
-                expanded = expanded,
-                onExpandedChange = { expanded = !expanded },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 12.dp)
-            ) {
-                OutlinedTextField(
-                    value = stringResource(R.string.minutes_format, selectedValue),
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text(stringResource(R.string.custom_cooldown)) },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .menuAnchor(),
-                    colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors()
-                )
-
-                ExposedDropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false }
-                ) {
-                    cooldownOptions.forEach { minutes ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.minutes_format, minutes)) },
-                            onClick = {
-                                onCooldownChange(minutes)
-                                expanded = false
-                            },
-                            contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding
-                        )
+            }
+            if (app.isEnabled) {
+                item {
+                    SectionTitle(stringResource(R.string.other_settings))
+                    Panel {
+                        if (app.mode != Mode.BLOCK) {
+                            Row(
+                                Modifier.fillMaxWidth().toggleable(app.isVideoApp, role = Role.Switch,
+                                    onValueChange = viewModel::updateVideoAppMode).padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                DetailLabel(stringResource(R.string.video_mode),
+                                    stringResource(if (app.isVideoApp) R.string.video_mode_enabled else R.string.video_mode_desc))
+                                Switch(app.isVideoApp, onCheckedChange = null)
+                            }
+                            ListDivider()
+                            CooldownSection(app.cooldownMinutes, global, viewModel::updateCooldownMinutes)
+                            ListDivider()
+                        }
+                        RedirectSection(app, installed, viewModel::updateRedirectApp)
                     }
                 }
             }
-        } else {
-            // 使用全局设置时显示占位符
-            Spacer(modifier = Modifier.height(8.dp))
         }
-
-        ListDivider(startIndent = 0.dp)
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RedirectSection(
-    currentRedirect: String?,
-    installedApps: List<AppInfo>,
-    currentPackage: String,
-    onRedirectSelected: (String?) -> Unit
-) {
-    var showAppPicker by remember { mutableStateOf(false) }
-    val selectedApp = installedApps.find { it.packageName == currentRedirect }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { showAppPicker = true }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.redirect_app),
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    text = stringResource(R.string.redirect_app_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            // 当前选择
-            Text(
-                text = selectedApp?.appName ?: stringResource(R.string.none),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        ListDivider(startIndent = 0.dp)
-    }
-
-    // 应用选择对话框
-    if (showAppPicker) {
-        AppPickerDialog(
-            installedApps = installedApps,
-            currentPackage = currentPackage,
-            currentSelection = currentRedirect,
-            onDismiss = { showAppPicker = false },
-            onAppSelected = { packageName ->
-                onRedirectSelected(packageName)
-                showAppPicker = false
-            }
-        )
+private fun RowScope.DetailLabel(title: String, description: String) {
+    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/**
- * 应用选择对话框
- * 支持搜索过滤，显示所有可用应用
- */
 @Composable
-private fun AppPickerDialog(
-    installedApps: List<AppInfo>,
-    currentPackage: String,
-    currentSelection: String?,
-    onDismiss: () -> Unit,
-    onAppSelected: (String?) -> Unit
-) {
-    var searchQuery by remember { mutableStateOf("") }
-
-    // 过滤应用列表
-    val filteredApps = remember(searchQuery, installedApps) {
-        val query = searchQuery.trim().lowercase()
-        installedApps
-            .filter { it.packageName != currentPackage }
-            .filter { app ->
-                if (query.isEmpty()) true
-                else app.appName.lowercase().contains(query) ||
-                     app.packageName.lowercase().contains(query)
+private fun ModePicker(app: MonitoredApp, onChange: (Mode, Int?) -> Unit) {
+    var editing by rememberSaveable { mutableStateOf<Mode?>(null) }
+    Panel {
+        Column(Modifier.selectableGroup()) {
+            Mode.entries.forEach { mode ->
+                val selected = app.mode == mode
+                val accent = when (mode) {
+                    Mode.BLOCK -> MaterialTheme.colorScheme.error
+                    Mode.LIMIT -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.primary
+                }
+                val limit = app.dailyLimitMinutes
+                Column(Modifier.background(if (selected) accent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface)) {
+                    Row(
+                        Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) {
+                            when (mode) {
+                                Mode.TRACK, Mode.BLOCK -> onChange(mode, null)
+                                Mode.GENTLE -> onChange(mode, limit)
+                                Mode.LIMIT -> if (limit == null) editing = mode else onChange(mode, limit)
+                            }
+                        }.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = accent))
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(mode.title), style = MaterialTheme.typography.titleMedium,
+                                color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                            val hint = when {
+                                selected && mode == Mode.LIMIT && limit != null ->
+                                    pluralStringResource(R.plurals.strict_limit_with_limit, limit, limit)
+                                selected && mode == Mode.GENTLE && limit != null ->
+                                    pluralStringResource(R.plurals.gentle_reminder_with_limit, limit, limit)
+                                selected && mode == Mode.GENTLE -> stringResource(R.string.gentle_reminder_every_open)
+                                else -> stringResource(mode.description)
+                            }
+                            Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (selected && (mode == Mode.GENTLE || mode == Mode.LIMIT)) {
+                        OutlinedButton(
+                            { editing = mode }, Modifier.padding(start = 54.dp, end = 16.dp, bottom = 12.dp)
+                                .heightIn(min = DS.touchTarget), shape = DS.field
+                        ) {
+                            Icon(Icons.Rounded.Schedule, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (limit == null) stringResource(R.string.set_daily_limit)
+                                else stringResource(R.string.edit_limit, formatDuration(LocalContext.current, limit)))
+                        }
+                    }
+                }
+                if (mode != Mode.BLOCK) ListDivider(54.dp)
             }
+        }
     }
+    editing?.let { mode ->
+        TimeLimitPickerDialog(app.dailyLimitMinutes, mode == Mode.GENTLE, { editing = null }) {
+            onChange(mode, it)
+            editing = null
+        }
+    }
+}
 
+@Composable
+internal fun TimeLimitPickerDialog(
+    currentValue: Int?, allowNoLimit: Boolean, onDismiss: () -> Unit, onConfirm: (Int?) -> Unit
+) {
+    val presets = listOf(15, 30, 60, 120)
+    var selected by rememberSaveable { mutableStateOf(currentValue ?: if (allowNoLimit) null else 30) }
+    var custom by rememberSaveable { mutableStateOf(currentValue != null && currentValue !in presets) }
+    var input by rememberSaveable { mutableStateOf((currentValue ?: 30).toString()) }
+    val result = if (custom) input.toIntOrNull() else selected
+    val valid = if (result == null) allowNoLimit && !custom else result in 1..1440
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.select_redirect_app)) },
+        title = { Text(stringResource(R.string.set_daily_limit)) },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 400.dp)
-            ) {
-                // 搜索框
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text(stringResource(R.string.search_apps_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // "无" 选项
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onAppSelected(null) }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(
-                        selected = currentSelection == null,
-                        onClick = { onAppSelected(null) }
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(stringResource(R.string.no_redirect))
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                if (allowNoLimit) {
+                    RadioOption(stringResource(R.string.no_limit_remind_every_open), !custom && selected == null) {
+                        selected = null
+                        custom = false
+                    }
                 }
-
-                ListDivider(startIndent = 0.dp)
-
-                // 应用列表（使用 LazyColumn 支持滚动）
-                LazyColumn(
-                    modifier = Modifier.weight(1f)
-                ) {
-                    items(filteredApps.size) { index ->
-                        val app = filteredApps[index]
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onAppSelected(app.packageName) }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = currentSelection == app.packageName,
-                                onClick = { onAppSelected(app.packageName) }
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-
-                            if (app.icon != null) {
-                                Image(
-                                    painter = rememberDrawablePainter(drawable = app.icon),
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                            }
-
-                            Column {
-                                Text(
-                                    text = app.appName,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
+                presets.forEach { minutes ->
+                    RadioOption(pluralStringResource(R.plurals.minutes_format, minutes, minutes),
+                        !custom && selected == minutes) {
+                        selected = minutes
+                        custom = false
                     }
-
-                    if (filteredApps.isEmpty() && searchQuery.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = stringResource(R.string.no_apps_found),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 16.dp)
-                            )
-                        }
-                    }
+                }
+                RadioOption(stringResource(R.string.custom), custom) { custom = true }
+                if (custom) {
+                    OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.enter_minutes)) }, isError = !valid,
+                        supportingText = { Text(stringResource(R.string.input_range_error)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        }
+            TextButton({ if (valid) onConfirm(result) }, enabled = valid) { Text(stringResource(R.string.confirm)) }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } }
     )
+}
+
+@Composable
+private fun RadioOption(label: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onSelect)
+        .heightIn(min = DS.touchTarget).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected, onClick = null)
+        Spacer(Modifier.width(12.dp))
+        Text(label)
+    }
+}
+
+@Composable
+private fun CooldownSection(current: Int?, global: Int, onChange: (Int?) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().clickable { open = true }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        DetailLabel(stringResource(R.string.cooldown_time),
+            if (current == null) stringResource(R.string.use_global_cooldown, global)
+            else pluralStringResource(R.plurals.minutes_format, current, current))
+        Icon(Icons.Rounded.ChevronRight, null)
+    }
+    if (open) {
+        AlertDialog(onDismissRequest = { open = false }, title = { Text(stringResource(R.string.cooldown_time)) },
+            text = {
+                Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
+                    RadioOption(stringResource(R.string.use_global_cooldown, global), current == null) {
+                        onChange(null)
+                        open = false
+                    }
+                    for (minutes in 1..30) {
+                        RadioOption(pluralStringResource(R.plurals.minutes_format, minutes, minutes), minutes == current) {
+                            onChange(minutes)
+                            open = false
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ open = false }) { Text(stringResource(R.string.cancel)) } })
+    }
+}
+
+@Composable
+private fun RedirectSection(app: MonitoredApp, installed: List<AppInfo>, onChange: (String?) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val target = installed.find { it.packageName == app.redirectPackage }
+    Row(Modifier.fillMaxWidth().clickable { open = true }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        DetailLabel(stringResource(R.string.redirect_app),
+            target?.appName ?: app.redirectPackage ?: stringResource(R.string.no_redirect))
+        Icon(Icons.Rounded.ChevronRight, null)
+    }
+    if (open) {
+        var query by rememberSaveable { mutableStateOf("") }
+        val filtered = remember(installed, query) {
+            installed.filter { it.packageName != app.packageName && it.matches(query) }
+        }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(stringResource(R.string.select_redirect_app)) },
+            text = {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp).selectableGroup()) {
+                    item { SearchSection(query, { query = it }) }
+                    item {
+                        RadioOption(stringResource(R.string.no_redirect), app.redirectPackage == null) {
+                            onChange(null)
+                            open = false
+                        }
+                    }
+                    items(filtered, key = { it.packageName }) { option ->
+                        RadioOption(option.appName, option.packageName == app.redirectPackage) {
+                            onChange(option.packageName)
+                            open = false
+                        }
+                    }
+                    if (filtered.isEmpty()) item { EmptyState(stringResource(R.string.no_apps_found)) }
+                }
+            },
+            confirmButton = { TextButton({ open = false }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
 }

@@ -1,7 +1,6 @@
 package com.sharonZ.slowdown.service
 
 import android.accessibilityservice.AccessibilityService
-import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,14 +10,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import com.sharonZ.slowdown.util.AppLog
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.app.ServiceCompat
 import com.sharonZ.slowdown.SlowDownApp
 import com.sharonZ.slowdown.ui.overlay.OverlayActivity
 import com.sharonZ.slowdown.ui.warning.UsageWarningActivity
-import com.sharonZ.slowdown.util.CooldownGate
-import com.sharonZ.slowdown.util.MiuiHelper
 import com.sharonZ.slowdown.util.NotificationHelper
 import com.sharonZ.slowdown.util.PackageUtils
 import com.sharonZ.slowdown.util.PermissionHelper
@@ -33,8 +31,6 @@ class AppMonitorService : AccessibilityService() {
         private const val MAP_CLEANUP_INTERVAL_MS = 60 * 60 * 1000L  // Map 清理间隔：1小时
         private const val MAP_ENTRY_MAX_AGE_MS = 24 * 60 * 60 * 1000L  // Map 条目最大存活时间：24小时
         private const val DEBOUNCE_INTERVAL_MS = 500L  // 防抖动间隔：500ms
-        private const val MOVE_TO_FRONT_RETRY_DELAY_MS = 100L  // moveTaskToFront 重试延迟
-        private const val MOVE_TO_FRONT_MAX_ATTEMPTS = 3  // moveTaskToFront 最大尝试次数
         // strict 弹窗重触发闸门（Bug #8）：保持"再次打开会再弹"的强制语义，
         // 但掐断事件风暴/30秒定时器造成的连续轰炸
         private const val STRICT_REFIRE_GATE_MS = 10_000L
@@ -42,11 +38,11 @@ class AppMonitorService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     // Bug #18：check 与 set 在同一原子操作内完成，杜绝并发双弹窗
-    private val cooldownGate = CooldownGate()
     private val lastCheckTime = java.util.concurrent.ConcurrentHashMap<String, Long>()  // 防抖动：记录最后检查时间
 
     // 使用时间追踪（v2：只追踪前台身份，计时完全由 UsageStats 同步负责）
     private lateinit var usageTrackingManager: UsageTrackingManager
+    @Volatile
     private var currentForegroundApp: String? = null
 
     // 视频应用定时检查
@@ -87,25 +83,12 @@ class AppMonitorService : AccessibilityService() {
             }
 
             // 验证当前前台是否仍然是目标视频应用
-            val actualForeground = try {
-                rootInActiveWindow?.packageName?.toString()
-            } catch (e: Exception) {
-                null
-            }
+            val trackedForeground = currentForegroundApp
 
-            // 短视频应用特殊处理：
-            // 1. actualForeground == null：可能是全屏视频播放（SurfaceView/TextureView），继续检查
-            // 2. actualForeground == targetApp：正常情况，继续检查
-            // 3. actualForeground 是其他应用：用户已离开，停止定时器
-            if (actualForeground != null && actualForeground != targetApp) {
-                AppLog.d(TAG, "[VideoAppCheck] Foreground changed to $actualForeground, stopping")
+            if (trackedForeground != targetApp) {
+                AppLog.d(TAG, "[VideoAppCheck] Foreground changed to $trackedForeground, stopping")
                 stopVideoAppCheck()
                 return
-            }
-
-            // null 情况：全屏视频播放时常见，记录日志但继续检查
-            if (actualForeground == null) {
-                AppLog.d(TAG, "[VideoAppCheck] Foreground is null (fullscreen video?), proceeding with check anyway")
             }
 
             AppLog.d(TAG, "[VideoAppCheck] Timer fired for $targetApp, checking cooldown and warnings")
@@ -136,7 +119,7 @@ class AppMonitorService : AccessibilityService() {
                     } else {
                         // 无时间限制：原子占用 cooldown 并触发深呼吸
                         val cooldownMinutes = getEffectiveCooldownMinutes(targetApp)
-                        if (cooldownGate.tryAcquire(targetApp, cooldownMinutes * 60 * 1000L)) {
+                        if (repository.tryAcquireGate("cooldown:$targetApp", cooldownMinutes * 60 * 1000L)) {
                             val defaultCountdown = repository.defaultCountdown.first()
                             AppLog.d(TAG, "[VideoAppCheck] Cooldown passed, triggering deep breath for $targetApp")
                             launchDeepBreathOverlay(targetApp, monitoredApp.appName, defaultCountdown, monitoredApp.redirectPackage)
@@ -156,11 +139,8 @@ class AppMonitorService : AccessibilityService() {
         }
     }
 
-    // 今天已显示100%温和警告的应用（当天只显示一次）
-    private val shownLimitWarningToday = mutableSetOf<String>()
-    // 今天已发过 strict 限额通知的应用（通知一天一次，弹窗才是主要拦截手段）
-    private val notifiedStrictToday = mutableSetOf<String>()
-    private var lastResetDate: String = ""
+    // 日期变化时触发一次轻量数据清理。
+    private var lastCleanupDate: String = ""
 
     private val repository by lazy {
         (application as SlowDownApp).repository
@@ -188,30 +168,12 @@ class AppMonitorService : AccessibilityService() {
                     return@launch
                 }
 
-                // 关键检查：确认该应用确实在前台，而不是残留的旧状态
-                val actualForeground = try {
-                    rootInActiveWindow?.packageName?.toString()
-                } catch (e: Exception) {
-                    null
-                }
-
-                // 只有当实际前台应用是被监控应用时才检查警告
-                // 避免在 SlowDown 自己界面或其他应用时误触发
-                //
-                // 特殊处理 rootInActiveWindow == null 的情况：
-                // 1. 全屏视频播放时（SurfaceView/TextureView）常见
-                // 2. 浏览器渲染 WebView 时也可能发生
-                // 3. 某些应用的特殊 UI 状态
-                // 此时用户可能仍在被监控应用中，直接继续检查
-                if (actualForeground == currentFg || actualForeground == null) {
-                    if (actualForeground == null) {
-                        AppLog.d(TAG, "[Service] Sync completed, foreground is null, proceeding with check for: $currentFg")
-                    } else {
-                        AppLog.d(TAG, "[Service] Sync completed, checking warnings for current foreground: $currentFg")
-                    }
-                    checkAndShowUsageWarning(currentFg)
+                if (isCurrentForeground(currentFg)) {
+                    AppLog.d(TAG, "[Service] Sync completed, checking warnings for current foreground: $currentFg")
+                    // 同步结果可能在前台事件的 500ms 防抖窗口内返回，仍必须检查新快照。
+                    checkAndShowUsageWarning(currentFg, bypassDebounce = true)
                 } else {
-                    AppLog.d(TAG, "[Service] Sync completed but actual foreground ($actualForeground) != tracked ($currentFg), skip warning check")
+                    AppLog.d(TAG, "[Service] Sync completed but foreground changed from $currentFg, skip warning check")
                 }
             }
         }
@@ -251,10 +213,8 @@ class AppMonitorService : AccessibilityService() {
             repository.serviceEnabled.collect { enabled ->
                 if (!enabled) {
                     AppLog.d(TAG, "[Service] Service disabled, clearing cooldown maps")
-                    cooldownGate.clear()
                     lastCheckTime.clear()
-                    shownLimitWarningToday.clear()
-                    notifiedStrictToday.clear()
+                    repository.clearServiceGates()
                     stopVideoAppCheck()
                     // 清除前台应用追踪状态
                     currentForegroundApp = null
@@ -311,8 +271,7 @@ class AppMonitorService : AccessibilityService() {
      * 删除超过 24 小时未更新的条目
      */
     private fun cleanupStaleMaps() {
-        val now = System.currentTimeMillis()
-        val cleanedCooldown = cooldownGate.cleanupOlderThan(MAP_ENTRY_MAX_AGE_MS)
+        val now = SystemClock.elapsedRealtime()
         var cleanedLastCheck = 0
 
         lastCheckTime.entries.removeIf { entry ->
@@ -321,8 +280,8 @@ class AppMonitorService : AccessibilityService() {
             shouldRemove
         }
 
-        if (cleanedCooldown > 0 || cleanedLastCheck > 0) {
-            AppLog.d(TAG, "[MapCleanup] Cleaned $cleanedCooldown cooldown entries, $cleanedLastCheck lastCheck entries")
+        if (cleanedLastCheck > 0) {
+            AppLog.d(TAG, "[MapCleanup] Cleaned $cleanedLastCheck lastCheck entries")
         }
     }
 
@@ -355,19 +314,6 @@ class AppMonitorService : AccessibilityService() {
                 stopVideoAppCheck()  // 停止视频应用检查
                 currentForegroundApp = null
             }
-            return
-        }
-
-        // 验证：只有当目标应用确实在前台时才处理
-        // 使用 rootInActiveWindow 获取当前活动窗口的包名
-        val activeWindowPackage = try {
-            rootInActiveWindow?.packageName?.toString()
-        } catch (e: Exception) {
-            null
-        }
-
-        if (activeWindowPackage != null && activeWindowPackage != packageName) {
-            AppLog.d(TAG, "[Service] $packageName event received but active window is $activeWindowPackage, skip")
             return
         }
 
@@ -432,7 +378,10 @@ class AppMonitorService : AccessibilityService() {
      * - 100%温和警告：当天只触发一次，之后继续触发深呼吸
      * - 100%强制关闭：每次打开都触发
      */
-    private suspend fun checkAndShowUsageWarning(packageName: String) {
+    private suspend fun checkAndShowUsageWarning(
+        packageName: String,
+        bypassDebounce: Boolean = false
+    ) {
         if (!::usageTrackingManager.isInitialized) return
 
         // 关键检查：如果服务已禁用，跳过所有警告
@@ -443,21 +392,19 @@ class AppMonitorService : AccessibilityService() {
         }
 
         // 防抖动：DEBOUNCE_INTERVAL_MS 内不重复检查同一应用
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val lastCheck = lastCheckTime[packageName] ?: 0
-        if (now - lastCheck < DEBOUNCE_INTERVAL_MS) {
+        if (!bypassDebounce && now - lastCheck < DEBOUNCE_INTERVAL_MS) {
             AppLog.d(TAG, "[Debounce] Skip duplicate check for $packageName (${now - lastCheck}ms ago)")
             return
         }
         lastCheckTime[packageName] = now
 
-        // 每天重置已显示警告的记录
+        // 每天最多触发一次清理。每日通知闸门按日期存储，无需内存重置。
         val todayDate = java.time.LocalDate.now().toString()
-        if (todayDate != lastResetDate) {
-            shownLimitWarningToday.clear()
-            notifiedStrictToday.clear()
-            lastResetDate = todayDate
-            AppLog.d(TAG, "[UsageWarning] Reset daily warning records for $todayDate")
+        if (todayDate != lastCleanupDate) {
+            lastCleanupDate = todayDate
+            AppLog.d(TAG, "[UsageWarning] Running daily data cleanup for $todayDate")
             // 服务可能连续运行数周，跨天时顺带清理旧数据（fire-and-forget，不阻塞弹窗判断）
             serviceScope.launch {
                 try {
@@ -468,9 +415,10 @@ class AppMonitorService : AccessibilityService() {
             }
         }
 
-        val warningType = usageTrackingManager.checkUsageWarning(packageName) ?: return
-
         val monitoredApp = repository.getMonitoredApp(packageName) ?: return
+        if (!monitoredApp.isEnabled) return
+
+        val warningType = usageTrackingManager.checkUsageWarning(packageName) ?: return
         val dailyLimit = monitoredApp.dailyLimitMinutes ?: 0
         val usageRecord = repository.getUsageRecord(packageName, todayDate)
         val usedMinutes = usageRecord?.usageMinutes ?: 0
@@ -490,11 +438,6 @@ class AppMonitorService : AccessibilityService() {
             UsageWarningType.LIMIT_REACHED_SOFT -> {
                 // ≥100% + 软提醒模式：统一使用深呼吸弹窗，但显示"已达限额"风格的 UI
                 // 首次达到100%时标记，之后都受 cooldown 控制
-                if (packageName !in shownLimitWarningToday) {
-                    shownLimitWarningToday.add(packageName)
-                    AppLog.d(TAG, "[UsageWarning] First time reaching 100% today for $packageName")
-                }
-
                 if (tryAcquireAppCooldown(packageName)) {
                     val defaultCountdown = repository.defaultCountdown.first()
                     AppLog.d(TAG, "[UsageWarning] Showing deep breath (limit reached style) for $packageName at ≥100%")
@@ -513,7 +456,7 @@ class AppMonitorService : AccessibilityService() {
             UsageWarningType.LIMIT_REACHED_STRICT -> {
                 // ≥100% + 强制模式：保持"每次打开都拦"的语义，但加 10s 重触发闸门
                 // （Bug #8：旧实现无任何节流，事件风暴/30s 定时器会无限连弹）
-                if (!cooldownGate.tryAcquire("strict:$packageName", STRICT_REFIRE_GATE_MS)) {
+                if (!repository.tryAcquireGate("strict:$packageName", STRICT_REFIRE_GATE_MS)) {
                     AppLog.d(TAG, "[UsageWarning] Strict popup gated for $packageName (refire too soon)")
                     return
                 }
@@ -529,8 +472,7 @@ class AppMonitorService : AccessibilityService() {
                 )
 
                 // 通知一天一次：弹窗才是拦截手段，每次触发都发通知只会变成轰炸
-                if (packageName !in notifiedStrictToday) {
-                    notifiedStrictToday.add(packageName)
+                if (repository.claimDailyGate("strict-notification:$packageName", todayDate)) {
                     NotificationHelper.showUsageWarningNotification(
                         context = this,
                         packageName = packageName,
@@ -552,7 +494,7 @@ class AppMonitorService : AccessibilityService() {
         val globalCooldown = repository.cooldownMinutes.first()
 
         // 应用设置优先，否则用全局；最小值保护 1 分钟
-        return maxOf(appCooldown ?: globalCooldown, 1)
+        return (appCooldown ?: globalCooldown).coerceIn(1, 30)
     }
 
     /**
@@ -562,7 +504,7 @@ class AppMonitorService : AccessibilityService() {
      */
     private suspend fun tryAcquireAppCooldown(packageName: String): Boolean {
         val cooldownMinutes = getEffectiveCooldownMinutes(packageName)
-        val acquired = cooldownGate.tryAcquire(packageName, cooldownMinutes * 60 * 1000L)
+        val acquired = repository.tryAcquireGate("cooldown:$packageName", cooldownMinutes * 60 * 1000L)
         if (!acquired) {
             AppLog.d(TAG, "[UsageWarning] $packageName in cooldown")
         }
@@ -572,7 +514,7 @@ class AppMonitorService : AccessibilityService() {
     /**
      * 启动使用时间警告 Activity
      */
-    private fun launchUsageWarningActivity(
+    private suspend fun launchUsageWarningActivity(
         packageName: String,
         appName: String,
         warningType: UsageWarningType,
@@ -581,15 +523,9 @@ class AppMonitorService : AccessibilityService() {
         redirectPackage: String?
     ) {
         // 最后一道防线：在启动弹窗前再次验证当前前台应用
-        val actualForeground = try {
-            rootInActiveWindow?.packageName?.toString()
-        } catch (e: Exception) {
-            null
-        }
-
-        // 如果当前前台不是目标应用，跳过弹窗
-        if (actualForeground != null && actualForeground != packageName) {
-            AppLog.d(TAG, "[UsageWarning] launchUsageWarningActivity: actual foreground ($actualForeground) != target ($packageName), skip")
+        if (repository.getMonitoredApp(packageName)?.isEnabled != true) return
+        if (!isCurrentForeground(packageName)) {
+            AppLog.d(TAG, "[UsageWarning] launchUsageWarningActivity: tracked foreground ($currentForegroundApp) != target ($packageName), skip")
             return
         }
 
@@ -609,17 +545,8 @@ class AppMonitorService : AccessibilityService() {
                 putExtra(UsageWarningActivity.EXTRA_REDIRECT_PACKAGE, redirectPackage)
             }
 
-            // 尝试设置 MIUI 特定标志位（自动检测 MIUI）
-            MiuiHelper.addMiuiFlags(intent)
-
             startActivity(intent)
             AppLog.d(TAG, "[UsageWarning] UsageWarningActivity launched for $packageName")
-
-            // Bug fix #5: 复用类级别的 handler，避免内存泄漏
-            // 使用 moveTaskToFront 强制将任务移到前台（MIUI 兼容）
-            videoAppCheckHandler.post { moveSlowDownToFront() }
-            videoAppCheckHandler.postDelayed({ moveSlowDownToFront() }, 100)
-            videoAppCheckHandler.postDelayed({ moveSlowDownToFront() }, 300)
 
         } catch (e: Exception) {
             AppLog.e(TAG, "[UsageWarning] Failed to launch UsageWarningActivity: ${e.message}")
@@ -648,11 +575,7 @@ class AppMonitorService : AccessibilityService() {
         }
 
         // 只检查：如果当前前台是 SlowDown 自己，则跳过（避免在自己应用上显示悬浮窗）
-        val currentForegroundPackage = try {
-            rootInActiveWindow?.packageName?.toString()
-        } catch (e: Exception) {
-            null
-        }
+        val currentForegroundPackage = currentForegroundApp
         AppLog.d(TAG, "[Service] Current foreground: $currentForegroundPackage, target: $packageName")
 
         if (currentForegroundPackage == this.packageName) {
@@ -674,7 +597,7 @@ class AppMonitorService : AccessibilityService() {
         // 无时间限制 + 强制关闭模式：直接显示强制关闭弹窗（不显示深呼吸）
         if (isStrictMode) {
             // Bug #8：10s 重触发闸门掐断事件风暴连弹；通知一天一次
-            if (!cooldownGate.tryAcquire("strict:$packageName", STRICT_REFIRE_GATE_MS)) {
+            if (!repository.tryAcquireGate("strict:$packageName", STRICT_REFIRE_GATE_MS)) {
                 AppLog.d(TAG, "[Service] Strict popup gated for $packageName (refire too soon)")
                 return
             }
@@ -687,8 +610,8 @@ class AppMonitorService : AccessibilityService() {
                 limitMinutes = 0,
                 redirectPackage = monitoredApp.redirectPackage
             )
-            if (packageName !in notifiedStrictToday) {
-                notifiedStrictToday.add(packageName)
+            val date = java.time.LocalDate.now().toString()
+            if (repository.claimDailyGate("strict-notification:$packageName", date)) {
                 NotificationHelper.showUsageWarningNotification(
                     context = this,
                     packageName = packageName,
@@ -723,7 +646,7 @@ class AppMonitorService : AccessibilityService() {
      * @param usedMinutes 已使用分钟数（仅当 isLimitReached=true 时有意义）
      * @param limitMinutes 限额分钟数（仅当 isLimitReached=true 时有意义）
      */
-    private fun launchDeepBreathOverlay(
+    private suspend fun launchDeepBreathOverlay(
         packageName: String,
         appName: String,
         countdownSeconds: Int,
@@ -734,22 +657,11 @@ class AppMonitorService : AccessibilityService() {
     ) {
         // 最后一道防线：在启动弹窗前再次验证当前前台应用
         // 防止因为异步延迟导致在错误的时机显示弹窗
-        val actualForeground = try {
-            rootInActiveWindow?.packageName?.toString()
-        } catch (e: Exception) {
-            null
-        }
+        if (repository.getMonitoredApp(packageName)?.isEnabled != true) return
 
-        // 如果当前前台不是目标应用，跳过弹窗
-        // 注意：actualForeground == null 时允许继续（与 launchUsageWarningActivity 保持一致）
-        // 因为 rootInActiveWindow 在某些情况下会返回 null，但用户可能仍在目标应用中
-        if (actualForeground != null && actualForeground != packageName) {
-            AppLog.d(TAG, "[Service] launchDeepBreathOverlay: actual foreground ($actualForeground) != target ($packageName), skip")
+        if (!isCurrentForeground(packageName)) {
+            AppLog.d(TAG, "[Service] launchDeepBreathOverlay: tracked foreground ($currentForegroundApp) != target ($packageName), skip")
             return
-        }
-
-        if (actualForeground == null) {
-            AppLog.d(TAG, "[Service] launchDeepBreathOverlay: foreground is null, proceeding anyway (may be fullscreen mode)")
         }
 
         // 统一启动策略：直接启动 Activity（所有设备）
@@ -764,13 +676,7 @@ class AppMonitorService : AccessibilityService() {
     /**
      * 直接启动 OverlayActivity 并强制移到前台
      *
-     * 适用于所有设备，避免 Full-Screen Intent 的兼容性问题
-     *
-     * 策略：
-     * 1. 先启动 Activity
-     * 2. 使用 ActivityManager.moveTaskToFront() 强制将任务移到前台
-     * 3. 延迟重试确保显示（100ms、300ms）
-     * 4. 失败时回退到 Full-Screen Intent
+     * 只在系统允许的后台启动条件下显示 Activity。
      */
     private fun launchOverlayDirectly(
         packageName: String,
@@ -799,24 +705,24 @@ class AppMonitorService : AccessibilityService() {
                 putExtra(OverlayActivity.EXTRA_LIMIT_MINUTES, limitMinutes)
             }
 
-            // 尝试设置 MIUI 特定标志位
-            val miuiFlagsSet = MiuiHelper.addMiuiFlags(intent)
-            AppLog.d(TAG, "[Service] MiuiFlags set result: $miuiFlagsSet")
-
             // 启动 Activity
+            if (!PermissionHelper.canDrawOverlays(this)) {
+                AppLog.w(TAG, "[Service] Overlay permission is missing, falling back to notification")
+                NotificationHelper.showInterventionNotification(
+                    context = this,
+                    packageName = packageName,
+                    appName = appName,
+                    countdownSeconds = countdownSeconds,
+                    redirectPackage = redirectPackage
+                )
+                return
+            }
             startActivity(intent)
             AppLog.d(TAG, "[Service] OverlayActivity launched")
 
-            // 关键：使用 moveTaskToFront 强制将任务移到前台
-            // 立即尝试一次，然后延迟重试确保 Activity 已创建
-            moveSlowDownToFrontWithRetry(
-                maxAttempts = MOVE_TO_FRONT_MAX_ATTEMPTS,
-                delayMs = MOVE_TO_FRONT_RETRY_DELAY_MS
-            )
-
         } catch (e: Exception) {
             AppLog.e(TAG, "[Service] Direct launch failed: ${e.message}, falling back to notification")
-            // 失败时回退到 Full-Screen Intent
+            // 失败时回退到普通高优先级通知
             NotificationHelper.showInterventionNotification(
                 context = this,
                 packageName = packageName,
@@ -827,60 +733,7 @@ class AppMonitorService : AccessibilityService() {
         }
     }
 
-    /**
-     * 使用 ActivityManager.moveTaskToFront() 将 SlowDown 任务移到前台（带重试）
-     * @param maxAttempts 最大尝试次数
-     * @param delayMs 每次重试的延迟时间
-     */
-    private fun moveSlowDownToFrontWithRetry(maxAttempts: Int, delayMs: Long, attempt: Int = 1) {
-        if (attempt > maxAttempts) {
-            AppLog.d(TAG, "[Service] moveTaskToFront: max attempts ($maxAttempts) reached")
-            return
-        }
-
-        val success = moveSlowDownToFront()
-        if (success) {
-            AppLog.d(TAG, "[Service] moveTaskToFront succeeded on attempt $attempt")
-            return
-        }
-
-        // 失败则延迟重试
-        Handler(Looper.getMainLooper()).postDelayed({
-            moveSlowDownToFrontWithRetry(maxAttempts, delayMs, attempt + 1)
-        }, delayMs)
-    }
-
-    /**
-     * 使用 ActivityManager.moveTaskToFront() 将 SlowDown 任务移到前台
-     * @return 是否成功找到并移动任务
-     */
-    private fun moveSlowDownToFront(): Boolean {
-        try {
-            val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-
-            // 获取所有任务，找到 SlowDown 的任务
-            @Suppress("DEPRECATION")
-            val tasks = activityManager.getRunningTasks(10)
-
-            for (task in tasks) {
-                if (task.baseActivity?.packageName == this.packageName ||
-                    task.topActivity?.packageName == this.packageName) {
-
-                    AppLog.d(TAG, "[Service] Found SlowDown task: ${task.id}, moving to front")
-
-                    @Suppress("DEPRECATION")
-                    activityManager.moveTaskToFront(task.id, ActivityManager.MOVE_TASK_WITH_HOME)
-                    return true
-                }
-            }
-
-            AppLog.d(TAG, "[Service] SlowDown task not found in running tasks")
-            return false
-        } catch (e: Exception) {
-            AppLog.e(TAG, "[Service] moveTaskToFront failed: ${e.message}")
-            return false
-        }
-    }
+    private fun isCurrentForeground(targetPackage: String): Boolean = currentForegroundApp == targetPackage
 
     override fun onInterrupt() {
         // Required override

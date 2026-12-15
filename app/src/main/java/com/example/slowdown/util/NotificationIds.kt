@@ -11,19 +11,20 @@ package com.sharonZ.slowdown.util
  */
 object NotificationIds {
 
-    /** 干预弹窗通知（Full-Screen Intent 回退方案用） */
+    /** 用户点击后打开干预界面的普通通知 */
     const val INTERVENTION = 1001
 
     /** 前台服务保活通知（AppMonitorService.startForeground 绑定） */
     const val FOREGROUND_SERVICE = 1002
 
-    private const val USAGE_WARNING_BASE = 2000
-    private const val USAGE_WARNING_RANGE = 1000
+    private val RESERVED_IDS = setOf(INTERVENTION, FOREGROUND_SERVICE)
 
     /**
-     * 每个被监控应用一个稳定的使用警告通知 ID（同应用更新而非堆叠）。
-     * floorMod 保证非负；结果落在 [2000, 2999]，与固定 ID 区隔离。
+     * 每个被监控应用一个稳定的 32-bit ID（同应用更新而非堆叠）。
+     * 完整 hash 空间把常见包名碰撞概率降到远低于截断到 1000 个 ID 的方案。
      */
     fun usageWarning(packageName: String): Int =
-        USAGE_WARNING_BASE + Math.floorMod(packageName.hashCode(), USAGE_WARNING_RANGE)
+        packageName.hashCode().let { id ->
+            if (id in RESERVED_IDS) id + 10_000 else id
+        }
 }

@@ -14,7 +14,7 @@ class AppDetailViewModelTest {
     @Test
     fun `getWeeklyAverage returns 0 when no records`() {
         val records = emptyList<UsageRecord>()
-        val average = calculateWeeklyAverage(records)
+        val average = sevenDayAverage(records)
         assertEquals(0, average)
     }
 
@@ -27,8 +27,8 @@ class AppDetailViewModelTest {
                 usageMinutes = 60
             )
         )
-        val average = calculateWeeklyAverage(records)
-        assertEquals(60, average)
+        val average = sevenDayAverage(records)
+        assertEquals(8, average)
     }
 
     @Test
@@ -50,8 +50,8 @@ class AppDetailViewModelTest {
                 usageMinutes = 90
             )
         )
-        val average = calculateWeeklyAverage(records)
-        assertEquals(60, average) // (60 + 30 + 90) / 3 = 60
+        val average = sevenDayAverage(records)
+        assertEquals(25, average)
     }
 
     @Test
@@ -68,8 +68,8 @@ class AppDetailViewModelTest {
                 usageMinutes = 20
             )
         )
-        val average = calculateWeeklyAverage(records)
-        assertEquals(15, average) // (10 + 20) / 2 = 15
+        val average = sevenDayAverage(records)
+        assertEquals(4, average)
     }
 
     @Test
@@ -91,15 +91,7 @@ class AppDetailViewModelTest {
                 usageMinutes = 12
             )
         )
-        val average = calculateWeeklyAverage(records)
-        assertEquals(11, average) // (10 + 11 + 12) / 3 = 11
-    }
-
-    /**
-     * 辅助函数：计算周平均（复制自 AppDetailViewModel 的逻辑）
-     */
-    private fun calculateWeeklyAverage(records: List<UsageRecord>): Int {
-        if (records.isEmpty()) return 0
-        return records.sumOf { it.usageMinutes } / records.size
+        val average = sevenDayAverage(records)
+        assertEquals(4, average)
     }
 }

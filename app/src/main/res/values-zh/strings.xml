@@ -5,23 +5,17 @@
     <!-- Dashboard -->
     <string name="protection_active">守护中</string>
     <string name="protection_paused">已暂停</string>
-    <string name="today">今日</string>
     <string name="intercepts">次拦截</string>
-    <string name="min_saved">分钟节省</string>
     <string name="success_rate">觉察率</string>
     <string name="decision_time">决策时间</string>
     <string name="seconds_short">秒</string>
-    <string name="weekly_mindful_moments">本周趋势</string>
     <string name="most_intercepted">最常拦截</string>
     <string name="view_all_apps">查看全部应用</string>
     <string name="no_data_yet">暂无数据</string>
     <string name="weekly_total">本周总计</string>
     <string name="weekly_interventions">拦截 %d 次</string>
-    <string name="interrupts">次</string>
 
     <!-- App List -->
-    <string name="protected_apps">已监控</string>
-    <string name="available_apps">可添加</string>
     <string name="label_protected">已监控</string>
     <string name="label_available">可添加</string>
     <string name="search_apps">搜索应用名称</string>
@@ -31,16 +25,17 @@
     <string name="remove_protection">移除监控</string>
     <string name="remove_protection_confirm">确定要移除对「%s」的监控吗？</string>
     <string name="remove">移除</string>
+    <string name="add">添加</string>
     <string name="cancel">取消</string>
 
     <!-- Settings -->
-    <string name="settings">设置</string>
-    <string name="system_permissions">系统权限</string>
     <string name="required_permissions">必要权限</string>
     <string name="recommended_permissions">建议权限</string>
     <string name="recommended_permissions_subtitle">提升稳定性（可选）</string>
     <string name="accessibility_service">无障碍服务</string>
     <string name="accessibility_subtitle">用于检测应用启动</string>
+    <string name="notification_permission">通知权限</string>
+    <string name="notification_permission_subtitle">系统阻止后台界面时，用通知提醒你</string>
     <string name="overlay_permission">悬浮窗权限</string>
     <string name="overlay_subtitle">用于显示干预界面</string>
     <string name="battery_optimization">忽略电池优化</string>
@@ -77,8 +72,6 @@
     <string name="switch_to_chinese">点击切换到中文</string>
 
     <!-- MIUI -->
-    <string name="miui_settings">MIUI 专属设置</string>
-    <string name="miui_settings_needed">MIUI 专属设置 (待配置)</string>
     <string name="auto_start">自启动权限</string>
     <string name="auto_start_subtitle">允许应用开机自启</string>
     <string name="background_popup">后台弹出界面</string>
@@ -99,7 +92,6 @@
 
     <!-- Dashboard Screen -->
     <string name="setup_required">需要完成设置才能启用保护</string>
-    <string name="miui_permissions_needed">MIUI 需要配置后台权限</string>
 
     <!-- Statistics Screen -->
     <string name="weekly_trend">本周趋势</string>
@@ -116,10 +108,8 @@
     <string name="month_change_increase">↑%d%%</string>
     <string name="month_change_decrease">↓%d%%</string>
     <string name="month_no_change">—</string>
-    <string name="month_no_last_data">暂无上月数据</string>
 
     <!-- Dashboard Awareness -->
-    <string name="today_awareness_moments">今日觉知时刻</string>
 
     <!-- App List Screen -->
     <string name="protected_apps_count">已监控 (%d)</string>
@@ -155,8 +145,6 @@
     <string name="no_limit">无限制</string>
     <string name="no_limit_remind_every_open">无限制（每次打开都提醒）</string>
     <string name="minutes_format">%d 分钟</string>
-    <string name="hour_format">%d 小时</string>
-    <string name="hours_format">%d 小时</string>
     <string name="custom">自定义</string>
     <string name="enter_minutes">分钟数</string>
     <string name="minutes_label">分钟</string>
@@ -200,7 +188,6 @@
     <string name="onboarding_permissions_warning">缺少核心权限，应用无法正常工作</string>
     <string name="onboarding_refresh_permissions">刷新状态</string>
     <string name="onboarding_continue">继续</string>
-    <string name="onboarding_grant_all">授予全部权限</string>
 
     <string name="onboarding_apps_title">选择要监控的应用</string>
     <string name="onboarding_apps_subtitle">哪些应用最容易让你失去时间感？</string>
@@ -232,16 +219,18 @@
     <string name="overlay_open_redirect">打开 %s</string>
     <string name="overlay_continue_using">继续使用 %s</string>
     <string name="overlay_please_wait">请稍等 %ds</string>
+    <string name="overlay_seconds_suffix">秒</string>
+    <string name="mindful_breathe_in">吸气</string>
+    <string name="mindful_breathe_out">呼气</string>
     <string name="overlay_give_up_go_home">放弃，返回桌面</string>
     <string name="overlay_redirect_app_default">替代应用</string>
-    <string name="overlay_waiting">等待中...</string>
-    <string name="overlay_continue_access">继续访问</string>
 
     <!-- Usage Warning Activity -->
     <string name="warning_gentle_reminder">轻声提醒</string>
     <string name="warning_remaining_minutes">%1$s 还剩 %2$d 分钟</string>
     <string name="warning_used_minutes">今日已使用 %d 分钟</string>
     <string name="warning_good_time_pause">这是一个暂停的好时机</string>
+    <string name="warning_breath_cue">让注意力在这里停留片刻</string>
     <string name="warning_take_a_rest">休息一下</string>
     <string name="warning_continue_aware">我知道了，继续使用</string>
     <string name="warning_soft_reminder">温和提醒</string>
@@ -259,9 +248,6 @@
     <string name="warning_tomorrow_new_day">明天又是新的一天\n让今天的自己好好休息</string>
 
     <!-- Awareness Moments -->
-    <string name="time_morning">上午</string>
-    <string name="time_afternoon">下午</string>
-    <string name="time_evening">晚上</string>
     <string name="awareness_chose_leave">在 %1$s 前等待 %2$d 秒，选择离开</string>
     <string name="awareness_continued_after_breath">在 %1$s 前等待 %2$d 秒，继续使用</string>
     <string name="awareness_chose_redirect">等待 %2$d 秒后，选择替代 %1$s</string>
@@ -335,8 +321,25 @@
     <string name="day_short_saturday">六</string>
     <string name="day_short_sunday">日</string>
 
-    <string name="statistics_date_pattern" translatable="false">yyyy年M月d日</string>
+    <string name="statistics_date_pattern">yyyy年M月d日</string>
     <string name="date_selector_previous_day">前一天</string>
     <string name="date_selector_next_day">后一天</string>
     <string name="intervention_count_short">%1$d次</string>
+
+    <!-- 首页与应用列表 -->
+    <string name="add_apps">添加应用</string>
+    <string name="app_removed">这个应用已不再安装</string>
+    <string name="clear_search">清除搜索</string>
+    <string name="edit_limit">编辑每日限额（%s）</string>
+    <string name="guard_on_hint">正在检查已监控的应用</string>
+    <string name="guard_off_hint">守护已暂停，需要提醒时可以开启</string>
+    <string name="moments_title">最近的觉察</string>
+    <string name="no_available_apps">没有可添加的应用</string>
+    <string name="no_moments">今天还没有觉察记录</string>
+    <string name="no_monitored">还没有监控应用</string>
+    <string name="remove_app">将 %1$s 移出监控</string>
+    <string name="retry">重试</string>
+    <string name="save_error">保存失败，请重试</string>
+    <string name="tap_to_monitor">点击应用以添加到监控</string>
+    <string name="no_usage_date">这一天没有使用记录</string>
 </resources>

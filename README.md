@@ -6,8 +6,8 @@
   **一次深呼吸，把此刻还给你**
 
   [![Android](https://img.shields.io/badge/Android-10%2B-green)](https://developer.android.com)
-  [![Release](https://img.shields.io/badge/Release-v1.2.0-blue)](../../releases)
-  [![Tests](https://img.shields.io/badge/Tests-76%20passing-brightgreen)](#从源码构建)
+  [![Release](https://img.shields.io/badge/Release-v1.3.0-blue)](https://github.com/originem0/slowdown-android/releases)
+  [![Tests](https://img.shields.io/badge/Tests-77%20unit%20passing-brightgreen)](#从源码构建)
   [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 </div>
 
@@ -17,11 +17,11 @@
 
 你有没有过这样的时刻：本来只想看一眼，回过神来已经刷了四十分钟——而你甚至说不出刚才看了什么。
 
-SlowDown 针对的就是这个时刻。**它不在你打开应用时拦截你**——拦截只会让人烦躁，然后卸载。它等到你已经陷入无意识滑动时，才弹出一个安静的深呼吸界面：跟着呼吸圆等几秒，然后由你自己决定，是继续，还是离开。
+SlowDown 会在你进入监控应用、接近使用限额或持续刷短视频时，给你一次短暂而安静的呼吸暂停。跟着光环停几秒，再由你决定继续、切换到替代应用，还是离开。
 
-**不是阻止你开始，而是帮你在沉浸中清醒。**
+**不是替你做决定，而是在惯性里留出一个重新选择的空隙。**
 
-那几秒钟不是惩罚，是把"选择"还给你——多数时候，人只是忘了自己还可以选。
+普通提醒可以继续使用；严格限制会在达到限额后再次拦截。干预强度由你逐应用设置。
 
 ---
 
@@ -31,14 +31,14 @@ SlowDown 针对的就是这个时刻。**它不在你打开应用时拦截你**�
 
 | | SlowDown | 常见限时应用 |
 |------|----------|----------|
-| **干预时机** | 沉浸过程中定期唤醒 | 打开即拦截 |
-| **干预方式** | 深呼吸暂停，去留自定 | 锁死、倒计时恐吓 |
+| **干预时机** | 应用切换、使用阈值或短视频轮询触发 | 达到条件时介入 |
+| **干预方式** | 安静的呼吸暂停，去留自定 | 锁死或反复警告 |
 | **隐私** | 全部本地存储，**没有申请网络权限**——数据想上传都做不到 | 常要账号、云同步 |
 | **对用户的假设** | 你只是暂时忘了，提醒就够 | 你管不住自己，必须被管 |
 
 ### 核心理念
 
-- **过程中觉察**：真正的问题不是"该不该打开"，而是"刷了多久还没意识到"
+- **在惯性里觉察**：在应用切换或使用阈值处停一下，让人重新看见自己的选择
 - **不制造焦虑**：没有"你已浪费 X 小时"的审判，只有一次平静的呼吸
 - **决定权在你**：深呼吸结束后，继续或离开都是你自己的选择
 
@@ -57,13 +57,17 @@ SlowDown 针对的就是这个时刻。**它不在你打开应用时拦截你**�
 
 > 诚实说明：Android 不允许普通应用真正"杀死"另一个应用。严格模式的本质是**持续拦截**——每次回到目标应用都会被全屏警告挡住。这对绝大多数"鬼使神差点开了"的场景已经足够；如果你需要物理级封锁，这不是为你设计的工具。
 
-### 深呼吸干预
+### 沉浸式呼吸干预
 
-- 跟随呼吸圆的倒计时（3–30 秒可调）
-- 可设置替代去处：刷够了抖音 → 跳去读书应用
-- 自定义提醒语：弹窗里显示你写给自己的话
+- 首页将今日时长放在大尺寸呼吸光环中央；干预页与限额页沿用相同的柔边渐变
+- 倒计时保持醒目，光环缓缓扩张、收拢，提供直观的呼吸节奏
+- 深青色氛围、柔和光晕与低对比装饰，避免把提醒做成警报
+- 等待结束后可继续、打开替代应用或回到桌面
+- 达到限额时使用独立的休息文案与节奏，不把呼吸暂停误做成第二个倒计时
+- 长文案、横屏和大字体下可滚动查看全部操作
+- 可设置替代去处与写给自己的提醒语
 
-### 时长追踪（v1.2.0 重构）
+### 时长追踪（v1.2.0 起使用单一数据源）
 
 - 每应用每日限额（1–1440 分钟），80% 温和提醒，100% 按模式处理
 - 数据直接来自系统使用统计（UsageStats），单一数据源，可复现、不虚标
@@ -82,22 +86,13 @@ SlowDown 针对的就是这个时刻。**它不在你打开应用时拦截你**�
 
 今日时长与拦截次数、觉察率（选择离开的比例）、平均决策时间、周趋势、月度对比。
 
-### 截图
-
-<div align="center">
-  <img src="docs/images/screen_01.jpg" width="24%" />
-  <img src="docs/images/screen_02.jpg" width="24%" />
-  <img src="docs/images/screen_03.jpg" width="24%" />
-  <img src="docs/images/screen_04.jpg" width="24%" />
-</div>
-
 ---
 
 ## 下载安装
 
-从 [GitHub Releases](../../releases) 下载最新 APK 安装。
+从 [GitHub Releases](https://github.com/originem0/slowdown-android/releases) 下载最新 APK 安装。
 
-> **从 v1.1.x 升级的用户请注意**：v1.2.0 起更换了签名密钥（旧密钥凭据曾意外进入版本历史，出于安全考虑已轮换）。直接安装会提示签名冲突，需要**先卸载旧版再安装**。本地数据（监控列表、统计记录）会随卸载清除，望谅解——这是一次性的。
+> **旧版升级说明**：v1.2.0 更换过签名密钥；从 v1.1.x 或更早版本升级，请先卸载旧版再安装，这会清除本地数据。v1.2.0 与之后版本使用相同签名证书，可以直接覆盖升级并保留本地数据。
 
 **系统要求**：Android 10（API 29）及以上。
 
@@ -134,7 +129,7 @@ A: 强制戒断引发逆反，逆反导致卸载，卸载之后呢？SlowDown �
 A: 给该应用开启「短视频模式」（30 秒主动检查）。
 
 **Q: 我的数据安全吗？**
-A: 应用没有申请 INTERNET 权限——不是"承诺不上传"，是**技术上无法上传**。所有数据存在本机，卸载即清除。
+A: Manifest 没有申请 INTERNET 权限，应用没有自行建立网络连接的能力。数据保存在本机，系统备份已禁用，卸载即清除。
 
 **Q: 无障碍服务会读我的屏幕吗？**
 A: 不会。服务配置中 `canRetrieveWindowContent="false"`，只订阅"窗口切换"这一种事件，拿到的唯一信息是前台应用的包名。
@@ -153,7 +148,8 @@ A: 设置中可调 3–30 秒。
 git clone https://github.com/originem0/slowdown-android.git
 cd slowdown-android
 ./gradlew assembleDebug          # 调试包
-./gradlew testDebugUnitTest      # 76 个单元测试
+./gradlew testDebugUnitTest      # 77 个 JVM 单元测试
+./gradlew connectedDebugAndroidTest  # 8 个设备端回归测试（需连接设备）
 ```
 
 构建签名 release 需在 `local.properties`（已 gitignore）中配置：
@@ -165,7 +161,7 @@ RELEASE_KEY_ALIAS=...
 RELEASE_KEY_PASSWORD=...
 ```
 
-缺失时 `assembleRelease` 会产出未签名 APK 并给出警告。签名凭据**永远不进版本库**。
+缺少任一签名配置时，Release 构建会失败，不会生成未签名发布包。签名凭据**永远不进版本库**。
 
 ---
 
@@ -175,7 +171,7 @@ RELEASE_KEY_PASSWORD=...
 - **UI**：Jetpack Compose + Material 3
 - **架构**：MVVM + Repository；时长统计为单一数据源设计（UsageStats），核心逻辑提取为纯函数并有完整单元测试
 - **数据**：Room（schema 版本化导出）+ DataStore
-- **系统要求**：Android 10+（API 29），targetSdk 35
+- **系统要求**：Android 10+（API 29），targetSdk 36
 
 ---
 
@@ -184,7 +180,7 @@ RELEASE_KEY_PASSWORD=...
 | 文档 | 说明 |
 |------|------|
 | [功能说明书](docs/function.md) | 用户操作手册 |
-| [技术架构](docs/architecture.md) | 系统设计与 v1.2.0 单一数据源重构 |
+| [技术架构](docs/architecture.md) | v1.3.0 系统设计、数据一致性与呼吸界面 |
 | [问题排查](docs/troubleshooting.md) | 常见问题与历史 Bug 档案 |
 | [开发指南](CONTRIBUTING.md) | 代码规范、测试策略、发布流程 |
 | [更新日志](CHANGELOG.md) | 版本历史 |

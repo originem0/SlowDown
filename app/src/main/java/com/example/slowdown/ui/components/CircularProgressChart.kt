@@ -12,12 +12,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sharonZ.slowdown.ui.theme.ChartColors
-import com.sharonZ.slowdown.ui.theme.Error
-import com.sharonZ.slowdown.ui.theme.Success
 
 /**
  * 图表数据段
@@ -61,7 +60,7 @@ fun CircularProgressChart(
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
 
     Box(
-        modifier = modifier.size(size),
+        modifier = modifier.size(size).semantics(mergeDescendants = true) {},
         contentAlignment = Alignment.Center
     ) {
         // 圆环画布
@@ -147,11 +146,13 @@ fun CircularProgressChart(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
+                    val comparisonColor = if (isIncrease) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.primary
                     // 趋势图标 (使用更清晰的箭头)
                     Text(
                         text = if (isIncrease) "↑" else "↓",
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (isIncrease) Error else Success,
+                        color = comparisonColor,
                         fontWeight = FontWeight.Bold
                     )
 
@@ -161,7 +162,7 @@ fun CircularProgressChart(
                     Text(
                         text = comparisonText,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isIncrease) Error else Success,
+                        color = comparisonColor,
                         fontWeight = FontWeight.Medium
                     )
                 }

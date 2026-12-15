@@ -30,10 +30,12 @@ SlowDown/
 │       │   │   ├── AppMonitorService.kt    # AccessibilityService
 │       │   │   └── UsageTrackingManager.kt # 使用时间追踪
 │       │   ├── ui/                # UI 层 (Jetpack Compose)
-│       │   │   ├── screens/       # 各页面
-│       │   │   ├── components/    # 可复用组件
-│       │   │   ├── overlay/       # 弹窗界面
-│       │   │   └── theme/         # 主题配置
+│       │   │   ├── screen/        # 主页面与详情页
+│       │   │   ├── onboarding/    # 首次启动引导
+│       │   │   ├── components/    # 图表、呼吸、表面与导航组件
+│       │   │   ├── overlay/       # 呼吸干预页
+│       │   │   ├── warning/       # 使用限额提醒
+│       │   │   └── theme/         # 主题和设计 token
 │       │   ├── util/              # 工具类
 │       │   └── viewmodel/         # ViewModel
 │       └── res/
@@ -62,8 +64,8 @@ SlowDown/
 
 ### 项目配置
 - **Minimum SDK**: 29 (Android 10)
-- **Target SDK**: 35 (Android 15)
-- **Compile SDK**: 35
+- **Target SDK**: 36 (Android 16)
+- **Compile SDK**: 36
 
 ### 签名配置（重要）
 
@@ -76,24 +78,19 @@ RELEASE_KEY_ALIAS=slowdown
 RELEASE_KEY_PASSWORD=...
 ```
 
-缺失时 `assembleRelease` 产出未签名 APK 并打印警告。历史教训：旧密码曾硬编码在 build.gradle.kts 并进入 git 历史，导致 v1.2.0 被迫轮换签名密钥、全体用户卸载重装。
+缺少任一签名字段时，Release 打包任务会失败，不会生成未签名发布 APK。历史上签名凭据曾进入版本历史，因此签名密钥、密码和 APK 均不得提交。v1.2.0 轮换过签名密钥；v1.1.x 及更早的侧载用户升级时需卸载重装。
 
 ### 关键依赖
-```groovy
-// Jetpack Compose
-implementation "androidx.compose.ui:ui:$compose_version"
-implementation "androidx.compose.material3:material3:$material3_version"
 
-// Room
-implementation "androidx.room:room-runtime:$room_version"
-implementation "androidx.room:room-ktx:$room_version"
-ksp "androidx.room:room-compiler:$room_version"
+依赖版本统一在 `gradle/libs.versions.toml` 管理；模块使用 Gradle Kotlin DSL 和 version catalog：
 
-// DataStore
-implementation "androidx.datastore:datastore-preferences:$datastore_version"
-
-// Coroutines
-implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutines_version"
+```kotlin
+implementation(libs.androidx.material3)
+implementation(libs.androidx.room.runtime)
+implementation(libs.androidx.room.ktx)
+ksp(libs.androidx.room.compiler)
+implementation(libs.androidx.datastore.preferences)
+implementation(libs.kotlinx.coroutines.android)
 ```
 
 ---
@@ -275,10 +272,10 @@ docs: add monitoring optimization design document
 
 ## 测试策略
 
-当前共 **76 个 JVM 单元测试**，每次提交前必须全绿：
+当前有 **77 个 JVM 单元测试**和 **8 个设备端测试**；每次提交前必须全绿：
 
 ```bash
-./gradlew testDebugUnitTest
+./gradlew testDebugUnitTest lintDebug compileDebugAndroidTestKotlin
 ```
 
 ### 核心原则：提取纯函数，测真实现
@@ -296,19 +293,13 @@ fun `at 100 percent strict mode returns limit reached strict`() {
     )
 }
 
-// 真实示例：CooldownGateTest 用可注入时钟测原子性
-@Test
-fun `first acquire succeeds and second within cooldown fails`() {
-    var fakeNow = 1_000_000L
-    val gate = CooldownGate { fakeNow }
-    assertTrue(gate.tryAcquire("app.a", 60_000))
-    fakeNow += 30_000
-    assertFalse(gate.tryAcquire("app.a", 60_000))
-}
+// 设备端测试覆盖 ServiceGateDao 的并发占用与进程重启后的持久性。
+// UsageDateWindow 和统计聚合使用 JVM 测试覆盖跨午夜、无记录和真实零值。
 ```
 
 可参考的既有模式：
-- 可注入时钟（`CooldownGate`、`DayStartTicker`）/ 可注入 ticker（`SlowDownRepository`）
+- 可注入时钟或 ticker（`DayStartTicker`、`UsageDateWindow`、`SlowDownRepository`）
+- Room 事务测试（并发闸门、v7→v8 迁移和跨重建持久性）
 - 中性事件类型隔离 Android API（`ForegroundEvent` ← UsageEvents）
 - mockk + Turbine + 协程 test（ViewModel 行为测试，见 `DashboardViewModelAutoDisableTest`）
 - 必须比 Activity 活得久的写操作走外部 scope，并有 clear 后不丢数据的回归测试（`OverlayViewModelRecordTest`）
@@ -319,7 +310,7 @@ fun `first acquire succeeds and second within cooldown fails`() {
 ./gradlew connectedDebugAndroidTest   # 需连接设备/模拟器
 ```
 
-覆盖：全新安装数据库索引存在性（`DatabaseIndicesTest`）、弹窗 onNewIntent 刷新（`OverlayActivityNewIntentTest`）。
+覆盖：新装数据库索引、v7→v8 迁移、并发及持久化闸门、弹窗 onNewIntent、首页呼吸光环尺寸，以及干预页和限额页的操作可达性与设备截图。
 
 ### 手动测试清单
 
@@ -332,6 +323,8 @@ fun `first acquire succeeds and second within cooldown fails`() {
 - [ ] 语言切换后通知文案跟随
 - [ ] MIUI 设备兼容性（含权限检测失败时保护开关不被静默关闭）
 - [ ] Samsung One UI 兼容性
+- [ ] 呼吸页、限额页在横屏和大字体下滚动至全部操作
+- [ ] 系统关闭动画时呼吸页保持静态且控件可用
 
 ---
 
@@ -350,8 +343,8 @@ fun `first acquire succeeds and second within cooldown fails`() {
 1. **更新版本号**
    ```kotlin
    // app/build.gradle.kts
-   versionCode = 3
-   versionName = "1.2.0"
+   versionCode = 4
+   versionName = "1.3.0"
    ```
 
 2. **更新 CHANGELOG.md**
@@ -360,22 +353,31 @@ fun `first acquire succeeds and second within cooldown fails`() {
 
 3. **跑全量测试 + 构建签名 APK**
    ```bash
-   ./gradlew testDebugUnitTest assembleRelease
+   ./gradlew testDebugUnitTest lintDebug compileDebugAndroidTestKotlin assembleDebug assembleRelease connectedDebugAndroidTest
    ```
    签名凭据需已配置在 `local.properties`（见"开发环境配置 → 签名配置"）。
    验证签名：`apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`
 
-4. **创建 Git Tag**
+4. **提交并推送稳定分支**
    ```bash
-   git tag -a v1.2.0 -m "Release v1.2.0"
-   git push origin main --tags
+   git add README.md CHANGELOG.md CONTRIBUTING.md docs app gradle
+   git diff --cached --check
+   git commit -m "release: prepare v1.3.0"
+   git push origin main
    ```
 
-5. **发布到 GitHub Releases**
+5. **创建并推送版本 Tag**
    ```bash
-   gh release create v1.2.0 slowdown-v1.2.0.apk --title "v1.2.0" --notes-file <notes>
+   git tag -a v1.3.0 -m "Release v1.3.0"
+   git push origin v1.3.0
    ```
-   Release Notes 取自 CHANGELOG 对应版本段落。APK 文件命名 `slowdown-v<版本>.apk`，**不要提交进仓库**（已 gitignore，仅作为 Release 资产上传）。
+
+6. **发布到 GitHub Releases**
+   ```bash
+   Copy-Item app/build/outputs/apk/release/app-release.apk slowdown-v1.3.0.apk
+   gh release create v1.3.0 slowdown-v1.3.0.apk --title "v1.3.0" --notes-file <notes>
+   ```
+   Release Notes 取自 CHANGELOG 对应版本段落。APK 只作为 GitHub Release 资产上传，不提交进仓库。
 
 ---
 
@@ -402,4 +404,4 @@ fun `first acquire succeeds and second within cooldown fails`() {
 
 ---
 
-*本文档会随项目发展持续更新*
+*最后更新：2026-12-15（v1.3.0）*

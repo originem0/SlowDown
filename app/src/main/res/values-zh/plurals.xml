@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="tracked_count">
+        <item quantity="other">已监控 %d 个应用</item>
+    </plurals>
+    <plurals name="minutes_format">
+        <item quantity="other">%d 分钟</item>
+    </plurals>
+    <plurals name="gentle_reminder_with_limit">
+        <item quantity="other">每日使用 %d 分钟后提醒，可继续使用</item>
+    </plurals>
+    <plurals name="strict_limit_with_limit">
+        <item quantity="other">每日使用 %d 分钟后禁止使用</item>
+    </plurals>
+    <plurals name="period_count">
+        <item quantity="other">%d 次</item>
+    </plurals>
+    <plurals name="awareness_chose_leave">
+        <item quantity="other">在 %1$s 前等待 %2$d 秒，选择离开</item>
+    </plurals>
+    <plurals name="awareness_continued_after_breath">
+        <item quantity="other">在 %1$s 前等待 %2$d 秒，继续使用</item>
+    </plurals>
+    <plurals name="awareness_chose_redirect">
+        <item quantity="other">等待 %2$d 秒后，选择替代 %1$s</item>
+    </plurals>
+    <plurals name="awareness_paused_before">
+        <item quantity="other">在 %1$s 前暂停了 %2$d 秒</item>
+    </plurals>
+</resources>

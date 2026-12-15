@@ -7,9 +7,12 @@ import com.sharonZ.slowdown.util.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 使用时间追踪管理器（v2：单一数据源重构）
@@ -38,6 +41,7 @@ class UsageTrackingManager(
 
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val syncMutex = Mutex()
     private var currentSyncInterval = DEFAULT_SYNC_INTERVAL_MS
 
     // 同步完成后的回调，参数是本次同步中更新的包名集合
@@ -55,6 +59,8 @@ class UsageTrackingManager(
                 try {
                     syncUsageStats()
                     updateSyncInterval()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     AppLog.e(TAG, "Failed to sync usage stats: ${e.message}")
                 }
@@ -92,6 +98,8 @@ class UsageTrackingManager(
         scope.launch {
             try {
                 syncUsageStats()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLog.e(TAG, "Failed to sync usage stats: ${e.message}")
             }
@@ -102,9 +110,11 @@ class UsageTrackingManager(
      * 单一写入路径：解析与落库统一在 repository（共享 UsageStatsParser）
      */
     suspend fun syncUsageStats() {
-        val updatedPackages = repository.syncAllMonitoredAppsUsage()
-        if (updatedPackages.isNotEmpty()) {
-            onSyncCompleteListener?.invoke(updatedPackages)
+        syncMutex.withLock {
+            val updatedPackages = repository.syncAllMonitoredAppsUsage()
+            if (updatedPackages.isNotEmpty()) {
+                onSyncCompleteListener?.invoke(updatedPackages)
+            }
         }
     }
 
@@ -160,6 +170,7 @@ class UsageTrackingManager(
      */
     suspend fun checkUsageWarning(packageName: String): UsageWarningType? {
         val app = repository.getMonitoredApp(packageName) ?: return null
+        if (!app.isEnabled) return null
         val todayDate = java.time.LocalDate.now().toString()
         val currentMinutes = repository.getUsageRecord(packageName, todayDate)?.usageMinutes ?: 0
 

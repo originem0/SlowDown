@@ -1,7 +1,10 @@
 package com.sharonZ.slowdown.ui.navigation
 
-import android.content.Context
-import androidx.compose.foundation.layout.padding
+import android.app.Application
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import com.sharonZ.slowdown.ui.theme.SlowDownDesign as DS
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BarChart
@@ -16,7 +19,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -82,100 +90,108 @@ val bottomNavItems = listOf(
 fun SlowDownNavGraph(
     navController: NavHostController,
     repository: SlowDownRepository,
-    context: Context
+    application: Application
 ) {
     Scaffold(
         bottomBar = {
             SlowDownBottomBar(navController = navController)
         }
     ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = Screen.Dashboard.route,
-            modifier = Modifier.padding(innerPadding)
-        ) {
-            composable(Screen.Dashboard.route) {
-                val viewModel: DashboardViewModel = viewModel(
-                    factory = DashboardViewModel.Factory(repository, context)
-                )
-                DashboardScreen(
-                    viewModel = viewModel,
-                    onNavigateToAppList = {
-                        navController.navigate(Screen.AppList.route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
+        Box(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding(),
+            contentAlignment = Alignment.TopCenter) {
+            NavHost(
+                navController = navController,
+                startDestination = Screen.Dashboard.route,
+                modifier = Modifier.widthIn(max = DS.contentWidth).fillMaxSize()
+            ) {
+                composable(Screen.Dashboard.route) {
+                    val viewModel: DashboardViewModel = viewModel(
+                        factory = DashboardViewModel.Factory(repository, application)
+                    )
+                    DashboardScreen(
+                        viewModel = viewModel,
+                        onNavigateToAppList = {
+                            navController.navigate(Screen.AppList.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
                             }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    },
-                    onNavigateToSettings = {
-                        navController.navigate(Screen.Settings.route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
+                        },
+                        onNavigateToSettings = {
+                            navController.navigate(Screen.Settings.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
                             }
-                            launchSingleTop = true
-                            restoreState = true
                         }
-                    }
-                )
-            }
+                    )
+                }
 
-            composable(Screen.AppList.route) {
-                val viewModel: AppListViewModel = viewModel(
-                    factory = AppListViewModel.Factory(repository, context)
-                )
-                AppListScreen(
-                    viewModel = viewModel,
-                    onNavigateBack = { navController.popBackStack() },
-                    onNavigateToAppDetail = { packageName ->
-                        navController.navigate(Screen.AppDetail.createRoute(packageName))
-                    }
-                )
-            }
+                composable(Screen.AppList.route) {
+                    val viewModel: AppListViewModel = viewModel(
+                        factory = AppListViewModel.Factory(repository, application)
+                    )
+                    AppListScreen(
+                        viewModel = viewModel,
+                        onNavigateToAppDetail = { packageName ->
+                            navController.navigate(Screen.AppDetail.createRoute(packageName)) { launchSingleTop = true }
+                        }
+                    )
+                }
 
-            composable(Screen.Statistics.route) {
-                val viewModel: StatisticsViewModel = viewModel(
-                    factory = StatisticsViewModel.Factory(repository, context)
-                )
-                StatisticsScreen(
-                    viewModel = viewModel
-                )
-            }
+                composable(Screen.Statistics.route) {
+                    val viewModel: StatisticsViewModel = viewModel(
+                        factory = StatisticsViewModel.Factory(repository, application)
+                    )
+                    StatisticsScreen(
+                        viewModel = viewModel,
+                        onManageApps = {
+                            navController.navigate(Screen.AppList.route) {
+                                popUpTo(Screen.Dashboard.route) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                    )
+                }
 
-            composable(Screen.Settings.route) {
-                val viewModel: SettingsViewModel = viewModel(
-                    factory = SettingsViewModel.Factory(repository, context)
-                )
-                SettingsScreen(
-                    viewModel = viewModel,
-                    onNavigateBack = { navController.popBackStack() },
-                    onNavigateToAbout = { navController.navigate(Screen.About.route) }
-                )
-            }
+                composable(Screen.Settings.route) {
+                    val viewModel: SettingsViewModel = viewModel(
+                        factory = SettingsViewModel.Factory(repository, application)
+                    )
+                    SettingsScreen(
+                        viewModel = viewModel,
+                        onNavigateToAbout = { navController.navigate(Screen.About.route) }
+                    )
+                }
 
-            composable(Screen.About.route) {
-                AboutScreen(
-                    onNavigateBack = { navController.popBackStack() }
-                )
-            }
+                composable(Screen.About.route) {
+                    AboutScreen(
+                        onNavigateBack = { navController.popBackStack() }
+                    )
+                }
 
-            composable(
-                route = Screen.AppDetail.route,
-                arguments = listOf(
-                    navArgument("packageName") { type = NavType.StringType }
-                )
-            ) { backStackEntry ->
-                val encodedPackageName = backStackEntry.arguments?.getString("packageName") ?: ""
-                val packageName = URLDecoder.decode(encodedPackageName, StandardCharsets.UTF_8.toString())
+                composable(
+                    route = Screen.AppDetail.route,
+                    arguments = listOf(
+                        navArgument("packageName") { type = NavType.StringType }
+                    )
+                ) { backStackEntry ->
+                    val encodedPackageName = backStackEntry.arguments?.getString("packageName") ?: ""
+                    val packageName = URLDecoder.decode(encodedPackageName, StandardCharsets.UTF_8.toString())
 
-                val viewModel: AppDetailViewModel = viewModel(
-                    factory = AppDetailViewModel.Factory(repository, context, packageName)
-                )
-                AppDetailScreen(
-                    viewModel = viewModel,
-                    onNavigateBack = { navController.popBackStack() }
-                )
+                    val viewModel: AppDetailViewModel = viewModel(
+                        factory = AppDetailViewModel.Factory(repository, application, packageName)
+                    )
+                    AppDetailScreen(
+                        viewModel = viewModel,
+                        onNavigateBack = { navController.popBackStack() }
+                    )
+                }
             }
         }
     }
@@ -190,29 +206,37 @@ fun SlowDownBottomBar(navController: NavHostController) {
     val showBottomBar = currentDestination?.route in bottomNavItems.map { it.screen.route }
 
     if (showBottomBar) {
+        val compactLabels = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 340
         NavigationBar(
             containerColor = MaterialTheme.colorScheme.surface,
-            tonalElevation = NavigationBarDefaults.Elevation
+            tonalElevation = 0.dp
         ) {
             bottomNavItems.forEach { item ->
                 val selected = currentDestination?.hierarchy?.any { it.route == item.screen.route } == true
+                val label = stringResource(item.labelResId)
 
                 NavigationBarItem(
+                    // Large text gets one full label; all four tabs retain accessible names.
+                    modifier = Modifier.weight(if (compactLabels && selected) 2.5f else 1f)
+                        .semantics { contentDescription = label },
                     icon = {
                         Icon(
                             imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                            contentDescription = stringResource(item.labelResId)
+                            contentDescription = null
                         )
                     },
                     label = {
                         Text(
-                            text = stringResource(item.labelResId),
+                            text = label,
+                            modifier = Modifier.clearAndSetSemantics {},
+                            maxLines = 1,
                             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
                         )
                     },
                     selected = selected,
+                    alwaysShowLabel = !compactLabels,
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         selectedTextColor = MaterialTheme.colorScheme.primary,
                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,

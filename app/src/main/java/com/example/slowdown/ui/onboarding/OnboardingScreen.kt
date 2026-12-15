@@ -9,8 +9,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -23,6 +26,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,9 +67,11 @@ fun OnboardingScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+        contentAlignment = Alignment.TopCenter
     ) {
         Column(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.widthIn(max = DS.contentWidth).fillMaxSize()
         ) {
             // Progress Indicator
             OnboardingProgress(
@@ -109,7 +115,12 @@ fun OnboardingScreen(
                         isLoading = isLoading,
                         onToggleApp = { viewModel.toggleAppSelection(it) },
                         onNext = {
-                            viewModel.saveSelectedApps()
+                            viewModel.saveSelectedApps {
+                                viewModel.nextStep()
+                            }
+                        },
+                        onSkip = {
+                            viewModel.clearSelectedApps()
                             viewModel.nextStep()
                         },
                         onBack = { viewModel.previousStep() }
@@ -117,8 +128,7 @@ fun OnboardingScreen(
                     3 -> CompleteStep(
                         selectedAppCount = selectedApps.size,
                         onComplete = {
-                            viewModel.completeOnboarding()
-                            onComplete()
+                            viewModel.completeOnboarding(onComplete)
                         }
                     )
                 }
@@ -188,11 +198,12 @@ private fun WelcomeStep(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(DS.Spacing.screenHorizontal),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Spacer(modifier = Modifier.weight(0.15f))
+        Spacer(modifier = Modifier.height(DS.Spacing.md))
 
         // Hero Visual - Breathing Circle
         Box(
@@ -255,7 +266,7 @@ private fun WelcomeStep(
             modifier = Modifier.padding(horizontal = DS.Spacing.lg)
         )
 
-        Spacer(modifier = Modifier.weight(0.2f))
+        Spacer(modifier = Modifier.height(DS.Spacing.xxl))
 
         // Value Props
         Column(
@@ -275,14 +286,14 @@ private fun WelcomeStep(
             )
         }
 
-        Spacer(modifier = Modifier.weight(0.25f))
+        Spacer(modifier = Modifier.height(DS.Spacing.xxl))
 
         // CTA Button
         Button(
             onClick = onNext,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(DS.Size.buttonHeightLg),
+                .heightIn(min = DS.Size.buttonHeightLg),
             shape = DS.Shapes.buttonShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary
@@ -342,146 +353,98 @@ private fun PermissionsStep(
     onBack: () -> Unit
 ) {
     val allGranted = permissionItems.all { it.isGranted }
-    // Count how many critical permissions are missing
-    val missingCritical = permissionItems.count {
+    val missingCritical = permissionItems.any {
         it.priority == PermissionPriority.CRITICAL && !it.isGranted
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(DS.Spacing.screenHorizontal)
+    // Keep the header, permissions and actions in one scroll area on short screens.
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(DS.Spacing.screenHorizontal),
+        verticalArrangement = Arrangement.spacedBy(DS.Spacing.sm)
     ) {
-        Spacer(modifier = Modifier.height(DS.Spacing.lg))
-
-        // Header
-        Text(
-            text = stringResource(R.string.onboarding_permissions_title),
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        Spacer(modifier = Modifier.height(DS.Spacing.xs))
-
-        Text(
-            text = stringResource(R.string.onboarding_permissions_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Spacer(modifier = Modifier.height(DS.Spacing.xl))
-
-        // Permission List
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(DS.Spacing.sm)
-        ) {
-            items(permissionItems) { item ->
-                PermissionCard(
-                    item = item,
-                    onClick = {
-                        if (!item.isGranted) {
-                            onRequestPermission(item)
-                        }
-                    }
-                )
+        item {
+            Text(
+                text = stringResource(R.string.onboarding_permissions_title),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(Modifier.height(DS.Spacing.xs))
+            Text(
+                text = stringResource(R.string.onboarding_permissions_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        items(permissionItems, key = { it.id }) { item ->
+            PermissionCard(item = item, onClick = {
+                if (!item.isGranted) onRequestPermission(item)
+            })
+        }
+        item {
+            TextButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Refresh, null, modifier = Modifier.size(DS.Size.iconSm))
+                Spacer(Modifier.width(DS.Spacing.xs))
+                Text(stringResource(R.string.onboarding_refresh_permissions))
             }
-
-            // Refresh hint
+        }
+        if (missingCritical) {
             item {
-                TextButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.fillMaxWidth()
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    ),
+                    shape = RoundedCornerShape(DS.Radius.md)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(DS.Size.iconSm)
-                    )
-                    Spacer(modifier = Modifier.width(DS.Spacing.xs))
-                    Text(stringResource(R.string.onboarding_refresh_permissions))
+                    Row(
+                        Modifier.padding(DS.Spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Outlined.Info, null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(DS.Size.iconSm)
+                        )
+                        Spacer(Modifier.width(DS.Spacing.xs))
+                        Text(
+                            stringResource(R.string.onboarding_permissions_warning),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(DS.Spacing.md))
-
-        // Warning if critical permissions missing
-        if (missingCritical > 0 && !allGranted) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = DS.Spacing.md),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
-                ),
-                shape = RoundedCornerShape(DS.Radius.md)
+        item {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DS.Spacing.md)
             ) {
-                Row(
-                    modifier = Modifier.padding(DS.Spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically
+                OutlinedButton(
+                    onClick = onBack,
+                    modifier = Modifier.weight(1f).heightIn(min = DS.Size.buttonHeight),
+                    shape = DS.Shapes.buttonShape
+                ) { Text(stringResource(R.string.back)) }
+                Button(
+                    onClick = onNext,
+                    modifier = Modifier.weight(2f).heightIn(min = DS.Size.buttonHeight),
+                    shape = DS.Shapes.buttonShape
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(DS.Size.iconSm)
-                    )
-                    Spacer(modifier = Modifier.width(DS.Spacing.xs))
-                    Text(
-                        text = stringResource(R.string.onboarding_permissions_warning),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
+                    Text(stringResource(R.string.onboarding_continue), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
-
-        // Navigation Buttons
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(DS.Spacing.md)
-        ) {
-            OutlinedButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(DS.Size.buttonHeight),
-                shape = DS.Shapes.buttonShape
-            ) {
-                Text(stringResource(R.string.back))
-            }
-
-            Button(
-                onClick = onNext,
-                modifier = Modifier
-                    .weight(2f)
-                    .height(DS.Size.buttonHeight),
-                shape = DS.Shapes.buttonShape
-                // Removed: enabled = allGranted - Now always enabled!
-            ) {
-                Text(
-                    text = stringResource(R.string.onboarding_continue),
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        // Skip option when not all granted
         if (!allGranted) {
-            TextButton(
-                onClick = onNext,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = stringResource(R.string.onboarding_skip_for_now),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            item {
+                TextButton(onClick = onNext, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        stringResource(R.string.onboarding_skip_for_now),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
-
-        Spacer(modifier = Modifier.height(DS.Spacing.md))
     }
 }
 
@@ -580,156 +543,111 @@ private fun AppSelectionStep(
     isLoading: Boolean,
     onToggleApp: (String) -> Unit,
     onNext: () -> Unit,
+    onSkip: () -> Unit,
     onBack: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(DS.Spacing.screenHorizontal)
+    val suggestedPackages = setOf(
+        "com.zhiliaoapp.musically", "com.ss.android.ugc.aweme", "com.instagram.android",
+        "com.twitter.android", "com.facebook.katana", "com.google.android.youtube"
+    )
+    val suggestedApps = availableApps.filter { it.packageName in suggestedPackages }
+    val otherApps = availableApps.filter { it.packageName !in suggestedPackages }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(DS.Spacing.screenHorizontal),
+        verticalArrangement = Arrangement.spacedBy(DS.Spacing.sm)
     ) {
-        Spacer(modifier = Modifier.height(DS.Spacing.lg))
-
-        // Header
-        Text(
-            text = stringResource(R.string.onboarding_apps_title),
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        Spacer(modifier = Modifier.height(DS.Spacing.xs))
-
-        Text(
-            text = stringResource(R.string.onboarding_apps_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        // Selection count
-        if (selectedApps.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(DS.Spacing.sm))
+        item {
             Text(
-                text = stringResource(R.string.onboarding_apps_selected, selectedApps.size),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Medium
+                stringResource(R.string.onboarding_apps_title),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
             )
-        }
-
-        Spacer(modifier = Modifier.height(DS.Spacing.lg))
-
-        // App List
-        if (isLoading) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(DS.Spacing.xs)
-            ) {
-                // Suggested apps section
-                item {
-                    Text(
-                        text = stringResource(R.string.onboarding_suggested_apps),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(vertical = DS.Spacing.xs)
-                    )
-                }
-
-                val suggestedPackages = listOf(
-                    "com.zhiliaoapp.musically", // TikTok
-                    "com.ss.android.ugc.aweme", // Douyin
-                    "com.instagram.android",
-                    "com.twitter.android",
-                    "com.facebook.katana",
-                    "com.google.android.youtube"
-                )
-
-                val suggestedApps = availableApps.filter { it.packageName in suggestedPackages }
-                val otherApps = availableApps.filter { it.packageName !in suggestedPackages }
-
-                items(suggestedApps) { app ->
-                    AppSelectionItem(
-                        app = app,
-                        isSelected = app.packageName in selectedApps,
-                        onToggle = { onToggleApp(app.packageName) }
-                    )
-                }
-
-                if (otherApps.isNotEmpty()) {
-                    item {
-                        Spacer(modifier = Modifier.height(DS.Spacing.md))
-                        Text(
-                            text = stringResource(R.string.onboarding_other_apps),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = DS.Spacing.xs)
-                        )
-                    }
-
-                    items(otherApps) { app ->
-                        AppSelectionItem(
-                            app = app,
-                            isSelected = app.packageName in selectedApps,
-                            onToggle = { onToggleApp(app.packageName) }
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(DS.Spacing.md))
-
-        // Navigation Buttons
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(DS.Spacing.md)
-        ) {
-            OutlinedButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(DS.Size.buttonHeight),
-                shape = DS.Shapes.buttonShape
-            ) {
-                Text(stringResource(R.string.back))
-            }
-
-            Button(
-                onClick = onNext,
-                modifier = Modifier
-                    .weight(2f)
-                    .height(DS.Size.buttonHeight),
-                shape = DS.Shapes.buttonShape,
-                enabled = selectedApps.isNotEmpty()
-            ) {
-                Text(
-                    text = stringResource(R.string.onboarding_continue),
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        // Skip option
-        TextButton(
-            onClick = onNext,
-            modifier = Modifier.fillMaxWidth()
-        ) {
+            Spacer(Modifier.height(DS.Spacing.xs))
             Text(
-                text = stringResource(R.string.onboarding_skip_for_now),
+                stringResource(R.string.onboarding_apps_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (selectedApps.isNotEmpty()) {
+                Spacer(Modifier.height(DS.Spacing.sm))
+                Text(
+                    stringResource(R.string.onboarding_apps_selected, selectedApps.size),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
-
-        Spacer(modifier = Modifier.height(DS.Spacing.md))
+        if (isLoading) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(DS.Spacing.xl), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+        } else if (availableApps.isEmpty()) {
+            item {
+                Text(
+                    stringResource(R.string.no_available_apps),
+                    modifier = Modifier.padding(vertical = DS.Spacing.md),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            if (suggestedApps.isNotEmpty()) {
+                item {
+                    Text(
+                        stringResource(R.string.onboarding_suggested_apps),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            items(suggestedApps, key = { it.packageName }) { app ->
+                AppSelectionItem(app, app.packageName in selectedApps) { onToggleApp(app.packageName) }
+            }
+            if (otherApps.isNotEmpty()) {
+                item {
+                    Text(
+                        stringResource(R.string.onboarding_other_apps),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            items(otherApps, key = { it.packageName }) { app ->
+                AppSelectionItem(app, app.packageName in selectedApps) { onToggleApp(app.packageName) }
+            }
+        }
+        item {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DS.Spacing.md)
+            ) {
+                OutlinedButton(
+                    onClick = onBack,
+                    modifier = Modifier.weight(1f).heightIn(min = DS.Size.buttonHeight),
+                    shape = DS.Shapes.buttonShape
+                ) { Text(stringResource(R.string.back)) }
+                Button(
+                    onClick = onNext,
+                    modifier = Modifier.weight(2f).heightIn(min = DS.Size.buttonHeight),
+                    shape = DS.Shapes.buttonShape,
+                    enabled = selectedApps.isNotEmpty()
+                ) {
+                    Text(stringResource(R.string.onboarding_continue), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        item {
+            TextButton(onClick = onSkip, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    stringResource(R.string.onboarding_skip_for_now),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -743,7 +661,7 @@ private fun AppSelectionItem(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(DS.Radius.md))
-            .clickable(onClick = onToggle)
+            .toggleable(value = isSelected, role = Role.Checkbox, onValueChange = { onToggle() })
             .background(
                 if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
                 else Color.Transparent
@@ -780,7 +698,7 @@ private fun AppSelectionItem(
 
         Checkbox(
             checked = isSelected,
-            onCheckedChange = { onToggle() },
+            onCheckedChange = null,
             colors = CheckboxDefaults.colors(
                 checkedColor = MaterialTheme.colorScheme.primary
             )
@@ -792,6 +710,7 @@ private fun AppSelectionItem(
 // Step 4: Complete
 // ========================================
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun CompleteStep(
     selectedAppCount: Int,
     onComplete: () -> Unit
@@ -810,10 +729,11 @@ private fun CompleteStep(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(DS.Spacing.screenHorizontal),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.weight(0.1f))
+        Spacer(modifier = Modifier.height(DS.Spacing.md))
 
         // Success Icon
         Box(
@@ -880,7 +800,8 @@ private fun CompleteStep(
                 modifier = Modifier.padding(DS.Spacing.md),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(DS.Spacing.xxl)
                 ) {
                     SummaryItem(
@@ -926,14 +847,14 @@ private fun CompleteStep(
             )
         }
 
-        Spacer(modifier = Modifier.weight(0.15f))
+        Spacer(modifier = Modifier.height(DS.Spacing.xl))
 
         // CTA Button
         Button(
             onClick = onComplete,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(DS.Size.buttonHeightLg),
+                .heightIn(min = DS.Size.buttonHeightLg),
             shape = DS.Shapes.buttonShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary
@@ -980,7 +901,7 @@ private fun NextStepItem(
             )
         }
         Spacer(modifier = Modifier.width(DS.Spacing.md))
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,

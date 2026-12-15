@@ -1,6 +1,7 @@
 package com.sharonZ.slowdown.viewmodel
 
 import android.content.Context
+import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -14,9 +15,11 @@ import com.sharonZ.slowdown.util.PackageUtils
 import com.sharonZ.slowdown.util.formatDuration
 import com.sharonZ.slowdown.util.AppLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.DayOfWeek
@@ -32,7 +35,7 @@ import java.util.Locale
  */
 class StatisticsViewModel(
     private val repository: SlowDownRepository,
-    private val context: Context
+    private val context: Application
 ) : ViewModel() {
 
     companion object {
@@ -64,12 +67,12 @@ class StatisticsViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
     // 今日使用总计（分钟）
-    private val _todayTotalMinutes = MutableStateFlow(0)
-    val todayTotalMinutes: StateFlow<Int> = _todayTotalMinutes.asStateFlow()
+    private val _todayTotalMinutes = MutableStateFlow<Int?>(null)
+    val todayTotalMinutes: StateFlow<Int?> = _todayTotalMinutes.asStateFlow()
 
     // 昨日使用总计（分钟）- 用于对比
-    private val _yesterdayTotalMinutes = MutableStateFlow(0)
-    val yesterdayTotalMinutes: StateFlow<Int> = _yesterdayTotalMinutes.asStateFlow()
+    private val _yesterdayTotalMinutes = MutableStateFlow<Int?>(null)
+    val yesterdayTotalMinutes: StateFlow<Int?> = _yesterdayTotalMinutes.asStateFlow()
 
     // 今日各应用使用详情
     private val _todayUsageByApp = MutableStateFlow<List<AppUsageData>>(emptyList())
@@ -80,8 +83,8 @@ class StatisticsViewModel(
     val weeklyUsage: StateFlow<List<DayUsageData>> = _weeklyUsage.asStateFlow()
 
     // 本月总使用时间
-    private val _monthTotalMinutes = MutableStateFlow(0)
-    val monthTotalMinutes: StateFlow<Int> = _monthTotalMinutes.asStateFlow()
+    private val _monthTotalMinutes = MutableStateFlow<Int?>(null)
+    val monthTotalMinutes: StateFlow<Int?> = _monthTotalMinutes.asStateFlow()
 
     // 月度对比数据
     private val _monthComparison = MutableStateFlow<MonthComparisonData?>(null)
@@ -90,6 +93,8 @@ class StatisticsViewModel(
     // 加载状态
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+
+    private var statisticsJob: Job? = null
 
     init {
         loadInstalledApps()
@@ -146,7 +151,8 @@ class StatisticsViewModel(
 
     @OptIn(FlowPreview::class)
     private fun loadStatistics() {
-        viewModelScope.launch {
+        statisticsJob?.cancel()
+        statisticsJob = viewModelScope.launch {
             _isLoading.value = true
 
             // 观察监控应用变化并更新统计，添加防抖动
@@ -160,11 +166,12 @@ class StatisticsViewModel(
             .debounce(100) // 防止快速切换日期时频繁加载
             .collectLatest { (monitoredApps, installedApps, selectedDate) ->
                 if (monitoredApps.isEmpty()) {
-                    _todayTotalMinutes.value = 0
-                    _yesterdayTotalMinutes.value = 0
+                    _todayTotalMinutes.value = null
+                    _yesterdayTotalMinutes.value = null
                     _todayUsageByApp.value = emptyList()
                     _weeklyUsage.value = emptyList()
-                    _monthTotalMinutes.value = 0
+                    _monthTotalMinutes.value = null
+                    _monthComparison.value = null
                     _isLoading.value = false
                     return@collectLatest
                 }
@@ -209,7 +216,9 @@ class StatisticsViewModel(
                         // 添加上月同期日期
                         val dayOfMonth = monthEndDate.dayOfMonth
                         val lastMonthStart = monthStart.minusMonths(1)
-                        val lastMonthEnd = lastMonthStart.plusDays(dayOfMonth.toLong() - 1)
+                        val lastMonthEnd = lastMonthStart.withDayOfMonth(
+                            minOf(dayOfMonth, lastMonthStart.lengthOfMonth())
+                        )
                         var lastMonthDayOffset = 0L
                         while (lastMonthStart.plusDays(lastMonthDayOffset) <= lastMonthEnd) {
                             datesToQuery.add(lastMonthStart.plusDays(lastMonthDayOffset).toString())
@@ -221,18 +230,18 @@ class StatisticsViewModel(
 
                         // 收集各应用目标日期数据
                         val todayAppUsages = mutableListOf<AppUsageData>()
-                        var totalToday = 0
-                        var totalYesterday = 0
+                        val todayUsageRecords = mutableListOf<UsageRecord>()
+                        val yesterdayUsageRecords = mutableListOf<UsageRecord>()
 
                         for (app in monitoredApps) {
                             // 目标日期数据
                             val record = usageRecordsMap["${app.packageName}_$targetDateStr"]
                             val minutes = record?.usageMinutes ?: 0
-                            totalToday += minutes
+                            record?.let(todayUsageRecords::add)
 
                             // 前一天数据（用于对比）
                             val yesterdayRecord = usageRecordsMap["${app.packageName}_$yesterdayStr"]
-                            totalYesterday += yesterdayRecord?.usageMinutes ?: 0
+                            yesterdayRecord?.let(yesterdayUsageRecords::add)
 
                             if (minutes > 0) {
                                 val appInfo = installedApps[app.packageName]
@@ -248,8 +257,8 @@ class StatisticsViewModel(
                             }
                         }
 
-                        _todayTotalMinutes.value = totalToday
-                        _yesterdayTotalMinutes.value = totalYesterday
+                        _todayTotalMinutes.value = todayUsageRecords.sumUsageMinutesOrNull()
+                        _yesterdayTotalMinutes.value = yesterdayUsageRecords.sumUsageMinutesOrNull()
                         _todayUsageByApp.value = todayAppUsages.sortedByDescending { it.usageMinutes }
 
                         // 获取本周拦截统计
@@ -270,12 +279,16 @@ class StatisticsViewModel(
                             val date = weekStart.plusDays(dayOffset)
                             val dateStr = date.toString()
                             var dayTotal = 0
+                            var hasUsageRecord = false
 
                             // 只有不超过今天的日期才有数据，使用批量查询的结果
                             if (date <= today) {
                                 for (app in monitoredApps) {
                                     val record = usageRecordsMap["${app.packageName}_$dateStr"]
-                                    dayTotal += record?.usageMinutes ?: 0
+                                    if (record != null) {
+                                        hasUsageRecord = true
+                                        dayTotal += record.usageMinutes
+                                    }
                                 }
                             }
 
@@ -285,7 +298,8 @@ class StatisticsViewModel(
                                     dayOfWeek = getDayOfWeekLabel(date.dayOfWeek),
                                     totalMinutes = dayTotal,
                                     interventionCount = interventionsByDate[dateStr] ?: 0,
-                                    isSelected = date == targetDate
+                                    isSelected = date == targetDate,
+                                    hasUsageRecord = hasUsageRecord
                                 )
                             )
                         }
@@ -293,25 +307,33 @@ class StatisticsViewModel(
 
                         // 计算本月总计（从月初到选择的日期或今天，取较小者）- 使用批量查询结果
                         var monthTotal = 0
+                        var hasMonthUsageRecord = false
                         monthDayOffset = 0L
                         while (monthStart.plusDays(monthDayOffset) <= monthEndDate) {
                             val dateStr = monthStart.plusDays(monthDayOffset).toString()
                             for (app in monitoredApps) {
                                 val record = usageRecordsMap["${app.packageName}_$dateStr"]
-                                monthTotal += record?.usageMinutes ?: 0
+                                if (record != null) {
+                                    hasMonthUsageRecord = true
+                                    monthTotal += record.usageMinutes
+                                }
                             }
                             monthDayOffset++
                         }
-                        _monthTotalMinutes.value = monthTotal
+                        _monthTotalMinutes.value = monthTotal.takeIf { hasMonthUsageRecord }
 
                         // 计算上月同期使用时长 - 使用批量查询结果
                         var lastMonthTotal = 0
+                        var hasLastMonthUsageRecord = false
                         lastMonthDayOffset = 0L
                         while (lastMonthStart.plusDays(lastMonthDayOffset) <= lastMonthEnd) {
                             val dateStr = lastMonthStart.plusDays(lastMonthDayOffset).toString()
                             for (app in monitoredApps) {
                                 val record = usageRecordsMap["${app.packageName}_$dateStr"]
-                                lastMonthTotal += record?.usageMinutes ?: 0
+                                if (record != null) {
+                                    hasLastMonthUsageRecord = true
+                                    lastMonthTotal += record.usageMinutes
+                                }
                             }
                             lastMonthDayOffset++
                         }
@@ -334,8 +356,8 @@ class StatisticsViewModel(
                             (lastMonthSuccessRateStat.successful * 100 / lastMonthSuccessRateStat.total) else 0
 
                         _monthComparison.value = MonthComparisonData(
-                            thisMonthUsage = monthTotal,
-                            lastMonthUsage = lastMonthTotal,
+                            thisMonthUsage = monthTotal.takeIf { hasMonthUsageRecord },
+                            lastMonthUsage = lastMonthTotal.takeIf { hasLastMonthUsageRecord },
                             thisMonthInterventions = thisMonthInterventions,
                             lastMonthInterventions = lastMonthInterventions,
                             thisMonthSuccessRate = thisMonthSuccessRate,
@@ -347,6 +369,8 @@ class StatisticsViewModel(
                     if (result == null) {
                         AppLog.w(TAG, "Statistics loading timed out after 10 seconds")
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     AppLog.e(TAG, "Failed to load statistics: ${e.message}", e)
                     // 出错时保持当前数据，不清空
@@ -355,6 +379,11 @@ class StatisticsViewModel(
                 _isLoading.value = false
             }
         }
+    }
+
+    override fun onCleared() {
+        statisticsJob?.cancel()
+        super.onCleared()
     }
 
     /**
@@ -394,7 +423,7 @@ class StatisticsViewModel(
 
     class Factory(
         private val repository: SlowDownRepository,
-        private val context: Context
+        private val context: Application
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -433,21 +462,33 @@ data class DayUsageData(
     val dayOfWeek: String,
     val totalMinutes: Int,
     val interventionCount: Int = 0,  // 拦截次数
-    val isSelected: Boolean = false
+    val isSelected: Boolean = false,
+    val hasUsageRecord: Boolean = false
 )
 
 /**
  * 月度对比数据
  */
 data class MonthComparisonData(
-    val thisMonthUsage: Int,      // 本月使用分钟数
-    val lastMonthUsage: Int,      // 上月同期使用分钟数
+    val thisMonthUsage: Int?,     // null means no usage record was found
+    val lastMonthUsage: Int?,     // null means no usage record was found
     val thisMonthInterventions: Int,  // 本月拦截次数
     val lastMonthInterventions: Int,  // 上月同期拦截次数
     val thisMonthSuccessRate: Int,    // 本月成功率 (%)
     val lastMonthSuccessRate: Int     // 上月同期成功率 (%)
 ) {
-    val usageChange: Int get() = if (lastMonthUsage > 0) ((thisMonthUsage - lastMonthUsage) * 100 / lastMonthUsage) else 0
+    val usageChange: Int? get() = if (thisMonthUsage != null && lastMonthUsage != null && lastMonthUsage > 0)
+        ((thisMonthUsage - lastMonthUsage) * 100 / lastMonthUsage) else null
     val interventionChange: Int get() = if (lastMonthInterventions > 0) ((thisMonthInterventions - lastMonthInterventions) * 100 / lastMonthInterventions) else 0
     val successRateChange: Int get() = thisMonthSuccessRate - lastMonthSuccessRate
+}
+
+internal fun Iterable<UsageRecord>.sumUsageMinutesOrNull(): Int? {
+    var found = false
+    var total = 0
+    for (record in this) {
+        found = true
+        total += record.usageMinutes
+    }
+    return total.takeIf { found }
 }

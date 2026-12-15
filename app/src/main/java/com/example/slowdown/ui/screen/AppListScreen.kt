@@ -1,374 +1,163 @@
 package com.sharonZ.slowdown.ui.screen
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sharonZ.slowdown.R
 import com.sharonZ.slowdown.data.local.entity.MonitoredApp
 import com.sharonZ.slowdown.ui.components.*
-import com.sharonZ.slowdown.util.AppInfo
+import com.sharonZ.slowdown.ui.theme.SlowDownDesign as DS
+import com.sharonZ.slowdown.util.*
 import com.sharonZ.slowdown.viewmodel.AppListViewModel
-import com.google.accompanist.drawablepainter.rememberDrawablePainter
-import java.util.Locale
-import androidx.compose.ui.res.stringResource
-import com.sharonZ.slowdown.R
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AppListScreen(
-    viewModel: AppListViewModel,
-    onNavigateBack: () -> Unit,
-    onNavigateToAppDetail: (String) -> Unit = {}
-) {
-    val installedApps by viewModel.installedApps.collectAsState()
-    val monitoredApps by viewModel.monitoredApps.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
-    val usageMap by viewModel.usageMap.collectAsState()
-
-    var searchQuery by remember { mutableStateOf("") }
-    var appToRemove by remember { mutableStateOf<AppInfo?>(null) }
-
-    val monitoredPackages = monitoredApps.map { it.packageName }.toSet()
-    val monitoredAppMap = monitoredApps.associateBy { it.packageName }
-
-    val filteredApps = if (searchQuery.isBlank()) {
-        installedApps
-    } else {
-        val query = searchQuery.trim().lowercase(Locale.ROOT).toHalfWidth()
-        installedApps.filter { app ->
-            val appNameLower = app.appName.lowercase(Locale.ROOT).toHalfWidth()
-            val packageNameLower = app.packageName.lowercase(Locale.ROOT)
-            appNameLower.contains(query) || packageNameLower.contains(query)
+fun AppListScreen(viewModel: AppListViewModel, onNavigateToAppDetail: (String) -> Unit) {
+    val installed by viewModel.installedApps.collectAsStateWithLifecycle()
+    val monitored by viewModel.monitoredApps.collectAsStateWithLifecycle()
+    val loading by viewModel.isLoading.collectAsStateWithLifecycle()
+    val usage by viewModel.usageMap.collectAsStateWithLifecycle()
+    val saveError by viewModel.saveError.collectAsStateWithLifecycle()
+    var query by rememberSaveable { mutableStateOf("") }
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
+    val list = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    val tracked = remember(monitored) { monitored.associateBy { it.packageName } }
+    val (selected, available) = remember(installed, tracked, query) {
+        val byPackage = installed.associateBy { it.packageName }
+        // 已卸载的应用仍允许从监控列表移除。
+        tracked.values.map { byPackage[it.packageName] ?: AppInfo(it.packageName, it.appName, null) }
+            .filter { it.matches(query) }.sortedBy { it.appName.lowercase() } to
+            installed.filter { it.packageName !in tracked && it.matches(query) }
+    }
+    BackHandler(query.isNotEmpty()) {
+        query = ""
+        focus.clearFocus()
+    }
+    var previousQuery by rememberSaveable { mutableStateOf(query) }
+    LaunchedEffect(query) {
+        if (previousQuery != query) list.scrollToItem(0)
+        previousQuery = query
+    }
+    val snackbar = remember { SnackbarHostState() }
+    val errorText = stringResource(R.string.save_error)
+    LaunchedEffect(saveError) {
+        if (saveError) {
+            snackbar.showSnackbar(errorText)
+            viewModel.dismissError()
         }
     }
-
-    val monitoredList = filteredApps.filter { monitoredPackages.contains(it.packageName) }
-    val unmonitoredList = filteredApps.filter { !monitoredPackages.contains(it.packageName) }
-
-    if (isLoading) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-        }
-    } else {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-            contentPadding = PaddingValues(bottom = 80.dp)
-        ) {
-                // Removed Header with Back Button
-                
-                // Search Section
-                item {
-                    SearchSection(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
-                    )
-                }
-
-                // Monitored Apps
-                if (monitoredList.isNotEmpty()) {
-                    item {
-                        SectionTitle(
-                            title = stringResource(R.string.protected_apps_count, monitoredList.size),
-                            paddingTop = 8.dp // Reduced from 16.dp
-                        )
+    Box(Modifier.fillMaxSize()) {
+        Column {
+            if (!WindowInsets.isImeVisible) PageTitle(stringResource(R.string.nav_apps))
+            SearchSection(query, { query = it }, Modifier.padding(horizontal = DS.gutter, vertical = 4.dp))
+            LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                when {
+                    loading -> item { Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { CircularProgressIndicator() } }
+                    selected.isEmpty() && available.isEmpty() -> item {
+                        if (query.isNotBlank()) EmptyState(stringResource(R.string.no_apps_found),
+                            stringResource(R.string.clear_search)) { query = "" }
+                        else EmptyState(stringResource(R.string.no_available_apps),
+                            stringResource(R.string.retry), onClick = viewModel::loadInstalledApps)
                     }
-
-                    items(monitoredList, key = { it.packageName }) { app ->
-                        MonitoredAppItem(
-                            app = app,
-                            monitoredApp = monitoredAppMap[app.packageName],
-                            todayUsage = usageMap[app.packageName] ?: 0,
-                            onClick = { onNavigateToAppDetail(app.packageName) },
-                            onRemove = { appToRemove = app }
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-                }
-
-                // Unmonitored Apps
-                if (unmonitoredList.isNotEmpty()) {
-                    item {
-                        SectionTitle(
-                            title = stringResource(R.string.available_apps_count, unmonitoredList.size),
-                            paddingTop = 8.dp // Reduced from 16.dp
-                        )
-                    }
-
-                    items(unmonitoredList, key = { it.packageName }) { app ->
-                        UnmonitoredAppItem(
-                            app = app,
-                            onAdd = { viewModel.toggleApp(app, false) }
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
+                    else -> {
+                        if (selected.isNotEmpty()) {
+                            item { SectionTitle(stringResource(R.string.protected_apps_count, selected.size)) }
+                            items(selected, key = { it.packageName }) { app ->
+                                val config = tracked.getValue(app.packageName)
+                                Panel(Modifier.padding(bottom = 8.dp)) {
+                                    Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Row(Modifier.weight(1f).clickable(role = Role.Button) {
+                                            focus.clearFocus()
+                                            onNavigateToAppDetail(app.packageName)
+                                        }.padding(start = 14.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            AppIcon(app.appName, app)
+                                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                                Text(app.appName, style = MaterialTheme.typography.titleMedium,
+                                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                Text(modeSummary(config, usage[app.packageName] ?: 0),
+                                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                            Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        VerticalDivider(Modifier.height(24.dp))
+                                        IconButton({ removing = app.packageName }, Modifier.size(DS.touchTarget)) {
+                                            Icon(Icons.Rounded.RemoveCircleOutline, stringResource(R.string.remove_app, app.appName),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (available.isNotEmpty()) {
+                            item {
+                                SectionTitle(stringResource(R.string.available_apps_count, available.size),
+                                    if (monitored.isEmpty()) stringResource(R.string.tap_to_monitor) else null)
+                            }
+                            items(available, key = { it.packageName }) { app ->
+                                val add = stringResource(R.string.add)
+                                Row(
+                                    Modifier.fillMaxWidth().clickable(onClickLabel = add, role = Role.Button) {
+                                        viewModel.toggleApp(app, false)
+                                    }.heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AppIcon(app.appName, app, 36.dp)
+                                    Text(app.appName, Modifier.weight(1f).padding(horizontal = 14.dp),
+                                        style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Icon(Icons.Rounded.AddCircleOutline, null, tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-
-    // Remove Dialog
-    appToRemove?.let { app ->
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+    }
+    removing?.let { pkg -> tracked[pkg] }?.let { app ->
         AlertDialog(
-            onDismissRequest = { appToRemove = null },
+            onDismissRequest = { removing = null },
             title = { Text(stringResource(R.string.remove_protection)) },
             text = { Text(stringResource(R.string.remove_protection_confirm, app.appName)) },
             confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.toggleApp(app, true)
-                        appToRemove = null
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text(stringResource(R.string.remove))
-                }
+                TextButton({
+                    viewModel.toggleApp(AppInfo(app.packageName, app.appName, null), true)
+                    removing = null
+                }) { Text(stringResource(R.string.remove), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = {
-                TextButton(onClick = { appToRemove = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
+            dismissButton = { TextButton({ removing = null }) { Text(stringResource(R.string.cancel)) } }
         )
     }
 }
 
 @Composable
-private fun StatsSummaryCard(
-    monitoredCount: Int,
-    unmonitoredCount: Int
-) {
-    // Ultra minimal stats line, using small typography
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-         Text(
-            text = stringResource(R.string.label_protected) + ": $monitoredCount",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-            fontWeight = FontWeight.Medium
-        )
-        
-        Text(
-            text = stringResource(R.string.label_available) + ": $unmonitoredCount",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            fontWeight = FontWeight.Medium
-        )
+private fun modeSummary(app: MonitoredApp, used: Int): String {
+    val mode = when {
+        !app.isEnabled -> R.string.tracking_only
+        app.limitMode == "strict" && app.dailyLimitMinutes == null -> R.string.completely_blocked_simple
+        app.limitMode == "strict" -> R.string.strict_mode
+        else -> R.string.gentle_mode
     }
-}
-
-@Composable
-private fun StatsCard(
-    count: Int,
-    label: String,
-    color: Color,
-    onColor: Color,
-    modifier: Modifier
-) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = color),
-        shape = RoundedCornerShape(20.dp),
-        elevation = CardDefaults.cardElevation(0.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            horizontalAlignment = Alignment.Start
-        ) {
-            Text(
-                text = count.toString(),
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold,
-                color = onColor
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = onColor.copy(alpha = 0.8f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun MonitoredAppItem(
-    app: AppInfo,
-    monitoredApp: MonitoredApp?,
-    todayUsage: Int,
-    onClick: () -> Unit,
-    onRemove: () -> Unit
-) {
-    // Prominent, spacious row for Protected apps
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp), // Increased padding
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Larger Icon for emphasis
-        AppIcon(app = app, size = 52)
-
-        Spacer(modifier = Modifier.width(16.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            // Larger App Name
-            Text(
-                text = app.appName,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            // Mode Badge with tap hint
-            val modeText = when {
-                monitoredApp?.isEnabled != true -> stringResource(R.string.tracking_only)
-                // 完全禁止：strict 模式 + 无时间限制
-                monitoredApp.limitMode == "strict" && monitoredApp.dailyLimitMinutes == null ->
-                    stringResource(R.string.completely_blocked_simple)
-                // 严格限制：strict 模式 + 有时间限制
-                monitoredApp.limitMode == "strict" -> stringResource(R.string.strict_mode)
-                else -> stringResource(R.string.gentle_mode)
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = modeText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-        
-        Spacer(modifier = Modifier.width(8.dp))
-
-        // Remove Button - 使用更明显的颜色
-        IconButton(
-            onClick = onRemove,
-            modifier = Modifier.size(32.dp)
-        ) {
-            Icon(
-                Icons.Default.Close,
-                contentDescription = "Remove",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun UnmonitoredAppItem(
-    app: AppInfo,
-    onAdd: () -> Unit
-) {
-    // Compact row for "Available" apps
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onAdd)
-            .padding(horizontal = 16.dp, vertical = 6.dp), // Reduced padding
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Smaller icon for available apps
-        AppIcon(app = app, size = 32)
-
-        Spacer(modifier = Modifier.width(12.dp))
-
-        Text(
-            text = app.appName,
-            style = MaterialTheme.typography.bodyMedium, // Smaller text
-            modifier = Modifier.weight(1f),
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-        )
-
-        Icon(
-            Icons.Default.Add,
-            contentDescription = "Add",
-            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-            modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
-@Composable
-private fun AppIcon(app: AppInfo, size: Int) {
-    if (app.icon != null) {
-        Image(
-            painter = rememberDrawablePainter(drawable = app.icon),
-            contentDescription = null,
-            modifier = Modifier
-                .size(size.dp)
-                .clip(RoundedCornerShape(12.dp))
-        )
-    } else {
-        Box(
-            modifier = Modifier
-                .size(size.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = app.appName.take(1).uppercase(),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-private fun String.toHalfWidth(): String {
-    val sb = StringBuilder()
-    for (char in this) {
-        val code = char.code
-        if (code == 0x3000) {
-            sb.append(' ')
-        } else if (code in 0xFF01..0xFF5E) {
-            sb.append((code - 0xFEE0).toChar())
-        } else {
-            sb.append(char)
-        }
-    }
-    return sb.toString()
+    val context = LocalContext.current
+    val limit = app.dailyLimitMinutes?.let { " / " + formatDuration(context, it) }.orEmpty()
+    return stringResource(mode) + " · " + formatDuration(context, used) + limit
 }

@@ -27,6 +27,10 @@ interface MonitoredAppDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(app: MonitoredApp)
 
+    // 首次引导重试时保留已经存在的应用配置。
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addMissing(apps: List<MonitoredApp>)
+
     @Update
     suspend fun update(app: MonitoredApp)
 
